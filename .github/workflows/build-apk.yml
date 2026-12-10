@@ -1,0 +1,136 @@
+name: Build APK
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Locate Gradle project directory
+        id: gradle_dir
+        run: |
+          SETTINGS_FILE=$(find . -maxdepth 4 \( -name "settings.gradle.kts" -o -name "settings.gradle" \) | head -n 1)
+          if [ -z "$SETTINGS_FILE" ]; then
+            echo "Could not find settings.gradle or settings.gradle.kts" >&2
+            exit 1
+          fi
+          GRADLE_DIR=$(dirname "$SETTINGS_FILE")
+          echo "dir=$GRADLE_DIR" >> "$GITHUB_OUTPUT"
+          if [ -f "$GRADLE_DIR/gradlew" ]; then
+            echo "has_gradlew=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_gradlew=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Accept Android SDK licenses
+        continue-on-error: true
+        run: |
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          if command -v sdkmanager >/dev/null 2>&1; then
+            yes | sdkmanager --licenses || true
+          elif [ -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses || true
+          fi
+
+      - name: Ensure persistent debug keystore
+        run: |
+          mkdir -p ~/.android
+          if [ -f "debug.keystore" ]; then
+            cp "debug.keystore" ~/.android/debug.keystore
+            echo "created=false" >> "$GITHUB_ENV"
+          else
+            keytool -genkeypair -v \
+              -keystore ~/.android/debug.keystore \
+              -alias androiddebugkey \
+              -storepass android \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+            cp ~/.android/debug.keystore "debug.keystore"
+            echo "created=true" >> "$GITHUB_ENV"
+          fi
+          GRADLE_DIR="${{ steps.gradle_dir.outputs.dir }}"
+          if [ "$GRADLE_DIR" != "." ] && [ ! -f "$GRADLE_DIR/debug.keystore" ]; then
+            cp "debug.keystore" "$GRADLE_DIR/debug.keystore"
+          fi
+
+      - name: Commit generated debug keystore
+        if: env.created == 'true'
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -f debug.keystore
+          git commit -m "Add debug keystore [skip ci]"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
+
+      - name: Set up Gradle
+        if: steps.gradle_dir.outputs.has_gradlew != 'true'
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build debug APK with gradlew
+        if: steps.gradle_dir.outputs.has_gradlew == 'true'
+        working-directory: ${{ steps.gradle_dir.outputs.dir }}
+        run: |
+          chmod +x ./gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Build debug APK with Gradle
+        if: steps.gradle_dir.outputs.has_gradlew != 'true'
+        working-directory: ${{ steps.gradle_dir.outputs.dir }}
+        run: gradle assembleDebug --no-daemon
+
+      - name: Copy debug APK to PhoneCheck.apk
+        run: |
+          APK_PATH=$(find "${{ steps.gradle_dir.outputs.dir }}" -type f -name "*-debug.apk" | head -n 1)
+          if [ -z "$APK_PATH" ]; then
+            echo "No *-debug.apk found" >&2
+            exit 1
+          fi
+          cp "$APK_PATH" PhoneCheck.apk
+
+      - name: Upload PhoneCheck.apk artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-debug
+          path: PhoneCheck.apk
+
+      - name: Publish PhoneCheck.apk to GitHub Release
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view latest >/dev/null 2>&1; then
+            gh release edit latest \
+              --title "Phone Check latest build" \
+              --prerelease
+            gh release upload latest PhoneCheck.apk --clobber
+          else
+            gh release create latest PhoneCheck.apk \
+              --title "Phone Check latest build" \
+              --notes "Latest automated debug build of Phone Check." \
+              --prerelease \
+              --target "${{ github.sha }}"
+          fi

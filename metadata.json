@@ -1,0 +1,6 @@
+{
+  "name": "Phone Check",
+  "description": "Check how well your phone is working today, see your usage style, and get clear advice on whether to keep or upgrade.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

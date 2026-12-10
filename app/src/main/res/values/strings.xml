@@ -1,0 +1,80 @@
+<resources>
+    <string name="app_name">Phone Check</string>
+
+    <!-- Start Screen -->
+    <string name="start_top_title">Phone Check</string>
+    <string name="start_top_badge">Free</string>
+    <string name="start_heading">Is your phone still good enough?</string>
+    <string name="start_subtitle">A quick check shows how your phone is doing today, and whether it is time to change it.</string>
+    <string name="start_circle_button">Start</string>
+    <string name="start_circle_cd">Start phone check</string>
+    <string name="start_item_1_title">How quick your phone feels</string>
+    <string name="start_item_2_title">Battery, space and updates</string>
+    <string name="start_item_3_title">How you use it every day</string>
+    <string name="start_cta_button">Check my phone</string>
+    <string name="start_privacy_note">Takes about one minute. Your information stays on your phone.</string>
+
+    <!-- Usage Permission Prompt -->
+    <string name="usage_prompt_title">Help us understand how you use your phone</string>
+    <string name="usage_prompt_body">To tell you which type of phone suits you, we need to see which apps you use and for how long. This stays on your phone and is never sent anywhere.</string>
+    <string name="usage_prompt_allow">Allow</string>
+    <string name="usage_prompt_skip">Skip for now</string>
+
+    <!-- Checking Screen -->
+    <string name="checking_top_title">Checking your phone</string>
+    <string name="checking_top_status">Please wait</string>
+    <string name="checking_gauge_label">Checking</string>
+    <string name="checking_heading">Looking at how your phone is doing</string>
+    <string name="checking_step_speed">How quick it feels</string>
+    <string name="checking_step_battery">Battery</string>
+    <string name="checking_step_space">Space left</string>
+    <string name="checking_step_updates">Updates</string>
+    <string name="checking_bottom_note">Please do not close the app.</string>
+    <string name="checking_step_done_cd">Finished</string>
+    <string name="checking_step_active_cd">Checking now</string>
+    <string name="checking_step_waiting_cd">Waiting</string>
+
+    <!-- Result Screen -->
+    <string name="result_top_title">Your result</string>
+    <string name="result_top_today">Today</string>
+    <string name="result_out_of_100">out of 100</string>
+    <string name="result_usage_label">How you use your phone</string>
+    <string name="result_next_phone_label">Best next phone</string>
+    <string name="result_keep_phone_value">Keep this phone</string>
+    <string name="result_see_why_cta">See why</string>
+    <string name="result_share_cta">Make a share card</string>
+    <string name="result_check_again_cta">Check again</string>
+
+    <!-- Why Screen -->
+    <string name="why_back_cd">Back to your result</string>
+    <string name="why_heading">Why your phone scored %1$d</string>
+    <string name="why_row_speed">Speed</string>
+    <string name="why_row_battery">Battery</string>
+    <string name="why_row_space">Space</string>
+    <string name="why_row_updates">Updates</string>
+    <string name="why_next_phone_heading">Best next phone for you</string>
+    <string name="why_save_result_cta">Save my result</string>
+    <string name="why_saved_confirmation">Saved</string>
+
+    <!-- Share Card Screen -->
+    <string name="share_back_cd">Back</string>
+    <string name="share_screen_title">Share your score</string>
+    <string name="share_card_brand">Phone Check</string>
+    <string name="share_card_subtitle">Phone health score</string>
+    <string name="share_name_hint">Whose phone is this? (optional)</string>
+    <string name="share_name_clear_cd">Clear name</string>
+    <string name="share_card_owner_label">%1$s\'s phone</string>
+    <string name="share_another_line_cta">Another line</string>
+    <string name="share_card_footer_title">What is your phone score?</string>
+    <string name="share_card_footer_subtitle">Check yours free on Phone Check</string>
+    <string name="share_theme_dark">Dark</string>
+    <string name="share_theme_teal">Teal</string>
+    <string name="share_whatsapp_cta">Share to WhatsApp</string>
+    <string name="share_save_gallery_cta">Save to gallery</string>
+    <string name="share_somewhere_else_cta">Share somewhere else</string>
+    <string name="share_saved_gallery_message">Saved to your gallery</string>
+    <string name="share_save_error_message">Could not save image right now</string>
+    <string name="share_intent_text">My phone scored %1$d out of 100. What is yours? Check on Phone Check.</string>
+    <string name="share_intent_text_named">%1$s\'s phone scored %2$d out of 100. What is yours? Check on Phone Check.</string>
+    <string name="share_chooser_title">Share your Phone Check score</string>
+</resources>

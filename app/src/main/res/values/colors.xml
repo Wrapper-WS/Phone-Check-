@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg_midnight">#FF0B1220</color>
+    <color name="card_surface">#FF141E33</color>
+    <color name="teal_accent">#FF2DD4BF</color>
+</resources>
