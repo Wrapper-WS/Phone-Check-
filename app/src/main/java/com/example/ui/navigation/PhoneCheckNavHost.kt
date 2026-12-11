@@ -1,12 +1,10 @@
 package com.example.ui.navigation
 
-import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -15,20 +13,48 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
-import com.example.diagnostic.UsageStatsHelper
+import com.example.model.CheckRoute
+import com.example.model.RawCheckReadings
 import com.example.model.ShareCardCopyPool
+import com.example.ui.screens.AlmostDoneScreen
+import com.example.ui.screens.ButtonsTestScreen
+import com.example.ui.screens.CameraTorchTestScreen
+import com.example.ui.screens.ChargingTestScreen
 import com.example.ui.screens.CheckingScreen
+import com.example.ui.screens.ChooseCheckScreen
+import com.example.ui.screens.EarpieceTestScreen
+import com.example.ui.screens.HiddenTestNotesScreen
+import com.example.ui.screens.MicrophoneTestScreen
+import com.example.ui.screens.PermissionsScreen
+import com.example.ui.screens.QuestionsScreen
 import com.example.ui.screens.ResultScreen
+import com.example.ui.screens.ScreenTouchTestScreen
 import com.example.ui.screens.ShareScreen
+import com.example.ui.screens.SpeakerTestScreen
 import com.example.ui.screens.StartScreen
+import com.example.ui.screens.VibrationTestScreen
 import com.example.ui.screens.WhyScreen
 
 object NavRoutes {
     const val START = "start"
+    const val CHOOSE_CHECK = "choose_check"
+    const val PERMISSIONS = "permissions"
+    const val PERMISSIONS_UPGRADE = "permissions_upgrade"
+    const val QUESTIONS = "questions"
     const val CHECKING = "checking"
+    const val MANUAL_SCREEN_TEST = "manual_screen_test"
+    const val MANUAL_BUTTONS_TEST = "manual_buttons_test"
+    const val MANUAL_SPEAKER_TEST = "manual_speaker_test"
+    const val MANUAL_EARPIECE_TEST = "manual_earpiece_test"
+    const val MANUAL_VIBRATION_TEST = "manual_vibration_test"
+    const val MANUAL_MICROPHONE_TEST = "manual_microphone_test"
+    const val MANUAL_CHARGING_TEST = "manual_charging_test"
+    const val MANUAL_CAMERA_TORCH_TEST = "manual_camera_torch_test"
+    const val ALMOST_DONE = "almost_done"
     const val RESULT = "result"
     const val WHY = "why"
     const val SHARE = "share"
+    const val HIDDEN_TEST_NOTES = "hidden_test_notes"
 }
 
 @Composable
@@ -37,7 +63,6 @@ fun PhoneCheckNavHost(
 ) {
     val navController = rememberNavController()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
     NavHost(
@@ -47,9 +72,127 @@ fun PhoneCheckNavHost(
         composable(NavRoutes.START) {
             StartScreen(
                 onStartCheck = {
-                    viewModel.prepareCheckingSession()
-                    navController.navigate(NavRoutes.CHECKING) {
+                    viewModel.beginNewSession()
+                    navController.navigate(NavRoutes.CHOOSE_CHECK) {
                         launchSingleTop = true
+                    }
+                },
+                onOpenHiddenTestNotes = {
+                    if (uiState.lastCompletedResult == null) {
+                        viewModel.refreshSnapshotReadings()
+                    }
+                    navController.navigate(NavRoutes.HIDDEN_TEST_NOTES) {
+                        launchSingleTop = true
+                    }
+                },
+            )
+        }
+
+        composable(NavRoutes.HIDDEN_TEST_NOTES) {
+            val latestResult = uiState.lastCompletedResult ?: uiState.result
+            val readings = latestResult?.rawReadings ?: uiState.snapshotReadings ?: RawCheckReadings()
+            HiddenTestNotesScreen(
+                readings = readings,
+                result = latestResult,
+                onBack = {
+                    navController.popBackStack()
+                },
+            )
+        }
+
+        composable(NavRoutes.CHOOSE_CHECK) {
+            ChooseCheckScreen(
+                selectedRoute = uiState.selectedRoute,
+                onSelectRoute = viewModel::selectRoute,
+                onContinue = {
+                    navController.navigate(NavRoutes.PERMISSIONS) {
+                        launchSingleTop = true
+                    }
+                },
+                onBack = {
+                    navController.popBackStack()
+                },
+            )
+        }
+
+        composable(NavRoutes.PERMISSIONS) {
+            val route = uiState.selectedRoute
+            if (route == null) {
+                LaunchedEffect(Unit) {
+                    navController.popBackStack(NavRoutes.CHOOSE_CHECK, inclusive = false)
+                }
+            } else {
+                PermissionsScreen(
+                    route = route,
+                    onContinue = { grants ->
+                        viewModel.recordPermissions(grants)
+                        navController.navigate(NavRoutes.QUESTIONS) {
+                            launchSingleTop = true
+                        }
+                    },
+                    onSkip = { grants ->
+                        viewModel.recordPermissions(grants)
+                        navController.navigate(NavRoutes.QUESTIONS) {
+                            launchSingleTop = true
+                        }
+                    },
+                    onBack = {
+                        navController.popBackStack()
+                    },
+                )
+            }
+        }
+
+        composable(NavRoutes.PERMISSIONS_UPGRADE) {
+            PermissionsScreen(
+                route = CheckRoute.FULL,
+                skipAlreadyDone = true,
+                onContinue = { grants ->
+                    viewModel.recordUpgradePermissions(grants)
+                    navController.navigate(NavRoutes.MANUAL_SCREEN_TEST) {
+                        popUpTo(NavRoutes.START) {
+                            inclusive = false
+                        }
+                        launchSingleTop = true
+                    }
+                },
+                onSkip = { grants ->
+                    viewModel.recordUpgradePermissions(grants)
+                    navController.navigate(NavRoutes.MANUAL_SCREEN_TEST) {
+                        popUpTo(NavRoutes.START) {
+                            inclusive = false
+                        }
+                        launchSingleTop = true
+                    }
+                },
+                onBack = {
+                    navController.popBackStack()
+                },
+            )
+        }
+
+        composable(NavRoutes.QUESTIONS) {
+            BackHandler {
+                if (!viewModel.stepBackQuestion()) {
+                    navController.popBackStack()
+                }
+            }
+
+            QuestionsScreen(
+                questionIndex = uiState.currentQuestionIndex,
+                answers = uiState.questionAnswers,
+                onSelectAnswer = { index, answer ->
+                    val completedAll = viewModel.answerQuestion(index, answer)
+                    if (completedAll) {
+                        viewModel.startChecking()
+                        navController.navigate(NavRoutes.CHECKING) {
+                            launchSingleTop = true
+                        }
+                    }
+                },
+                onBack = {
+                    if (!viewModel.stepBackQuestion()) {
+                        navController.popBackStack()
                     }
                 },
             )
@@ -72,7 +215,12 @@ fun PhoneCheckNavHost(
 
             LaunchedEffect(uiState.checkingPhase) {
                 if (uiState.checkingPhase is CheckingPhase.Finished) {
-                    navController.navigate(NavRoutes.RESULT) {
+                    val nextRoute = if (uiState.selectedRoute == CheckRoute.FULL) {
+                        NavRoutes.MANUAL_SCREEN_TEST
+                    } else {
+                        NavRoutes.RESULT
+                    }
+                    navController.navigate(nextRoute) {
                         popUpTo(NavRoutes.START) {
                             inclusive = false
                         }
@@ -86,17 +234,131 @@ fun PhoneCheckNavHost(
                 navController.popBackStack(NavRoutes.START, inclusive = false)
             }
 
-            CheckingScreen(
-                uiState = uiState,
-                onAllowUsageAccess = {
-                    viewModel.markOpenedUsageSettings()
-                    val intent = UsageStatsHelper.buildUsageAccessSettingsIntent(context).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            CheckingScreen(uiState = uiState)
+        }
+
+        composable(NavRoutes.MANUAL_SCREEN_TEST) {
+            ScreenTouchTestScreen(
+                onResult = { status ->
+                    viewModel.recordScreenTestResult(status)
+                    navController.navigate(NavRoutes.MANUAL_BUTTONS_TEST) {
+                        popUpTo(NavRoutes.START) {
+                            inclusive = false
+                        }
+                        launchSingleTop = true
                     }
-                    context.startActivity(intent)
                 },
-                onSkipUsageAccess = {
-                    viewModel.skipUsagePermissionAndStart()
+            )
+        }
+
+        composable(NavRoutes.MANUAL_BUTTONS_TEST) {
+            ButtonsTestScreen(
+                onResult = { outcome ->
+                    viewModel.recordButtonsTestResult(outcome)
+                    navController.navigate(NavRoutes.MANUAL_SPEAKER_TEST) {
+                        popUpTo(NavRoutes.START) {
+                            inclusive = false
+                        }
+                        launchSingleTop = true
+                    }
+                },
+            )
+        }
+
+        composable(NavRoutes.MANUAL_SPEAKER_TEST) {
+            SpeakerTestScreen(
+                onResult = { status ->
+                    viewModel.recordSpeakerResult(status)
+                    navController.navigate(NavRoutes.MANUAL_EARPIECE_TEST) {
+                        popUpTo(NavRoutes.START) {
+                            inclusive = false
+                        }
+                        launchSingleTop = true
+                    }
+                },
+            )
+        }
+
+        composable(NavRoutes.MANUAL_EARPIECE_TEST) {
+            EarpieceTestScreen(
+                onResult = { status ->
+                    viewModel.recordEarpieceResult(status)
+                    navController.navigate(NavRoutes.MANUAL_VIBRATION_TEST) {
+                        popUpTo(NavRoutes.START) {
+                            inclusive = false
+                        }
+                        launchSingleTop = true
+                    }
+                },
+            )
+        }
+
+        composable(NavRoutes.MANUAL_VIBRATION_TEST) {
+            VibrationTestScreen(
+                onResult = { status ->
+                    viewModel.recordVibrationResult(status)
+                    navController.navigate(NavRoutes.MANUAL_MICROPHONE_TEST) {
+                        popUpTo(NavRoutes.START) {
+                            inclusive = false
+                        }
+                        launchSingleTop = true
+                    }
+                },
+            )
+        }
+
+        composable(NavRoutes.MANUAL_MICROPHONE_TEST) {
+            MicrophoneTestScreen(
+                onResult = { status ->
+                    viewModel.recordMicrophoneResult(status)
+                    navController.navigate(NavRoutes.MANUAL_CHARGING_TEST) {
+                        popUpTo(NavRoutes.START) {
+                            inclusive = false
+                        }
+                        launchSingleTop = true
+                    }
+                },
+            )
+        }
+
+        composable(NavRoutes.MANUAL_CHARGING_TEST) {
+            ChargingTestScreen(
+                onResult = { outcome ->
+                    viewModel.recordChargingResult(outcome)
+                    navController.navigate(NavRoutes.MANUAL_CAMERA_TORCH_TEST) {
+                        popUpTo(NavRoutes.START) {
+                            inclusive = false
+                        }
+                        launchSingleTop = true
+                    }
+                },
+            )
+        }
+
+        composable(NavRoutes.MANUAL_CAMERA_TORCH_TEST) {
+            CameraTorchTestScreen(
+                onResult = { outcome ->
+                    viewModel.recordCameraTorchResult(outcome)
+                    viewModel.finalizeManualTestsAndComputeResult()
+                    navController.navigate(NavRoutes.ALMOST_DONE) {
+                        popUpTo(NavRoutes.START) {
+                            inclusive = false
+                        }
+                        launchSingleTop = true
+                    }
+                },
+            )
+        }
+
+        composable(NavRoutes.ALMOST_DONE) {
+            AlmostDoneScreen(
+                onFinished = {
+                    navController.navigate(NavRoutes.RESULT) {
+                        popUpTo(NavRoutes.START) {
+                            inclusive = false
+                        }
+                        launchSingleTop = true
+                    }
                 },
             )
         }
@@ -124,6 +386,17 @@ fun PhoneCheckNavHost(
                     onShareScore = {
                         viewModel.prepareShareCard()
                         navController.navigate(NavRoutes.SHARE) {
+                            launchSingleTop = true
+                        }
+                    },
+                    onRunFullCheck = {
+                        val needsPermissions = viewModel.startFullCheckFromQuickResult()
+                        val target = if (needsPermissions) {
+                            NavRoutes.PERMISSIONS_UPGRADE
+                        } else {
+                            NavRoutes.MANUAL_SCREEN_TEST
+                        }
+                        navController.navigate(target) {
                             launchSingleTop = true
                         }
                     },

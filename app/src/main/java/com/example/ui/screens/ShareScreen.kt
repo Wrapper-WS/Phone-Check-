@@ -16,26 +16,21 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Refresh
@@ -45,7 +40,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.ripple
@@ -69,8 +63,6 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -84,7 +76,9 @@ import com.example.model.PhoneCheckResult
 import com.example.model.ShareCardCopy
 import com.example.model.ShareCardStyle
 import com.example.ui.components.HalfCircleGauge
+import com.example.ui.components.PhoneCheckScaffold
 import com.example.ui.components.PrimaryTealButton
+import com.example.ui.components.RoundBackButton
 import com.example.ui.components.SecondaryOutlineButton
 import com.example.ui.theme.BgMidnight
 import com.example.ui.theme.BorderSlate
@@ -138,14 +132,11 @@ fun ShareScreen(
         }
     }
 
-    Surface(
-        modifier = modifier.fillMaxSize(),
-        color = BgMidnight,
-    ) {
+    PhoneCheckScaffold(modifier = modifier) { innerPadding ->
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.safeDrawing),
+                .padding(innerPadding),
         ) {
             val horizontalPad = if (maxWidth < 340.dp) 16.dp else 24.dp
 
@@ -163,37 +154,11 @@ fun ShareScreen(
                         .fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    val backCd = stringResource(R.string.share_back_cd)
-                    val interactionSource = remember { MutableInteractionSource() }
-                    Box(
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .clickable(
-                                interactionSource = interactionSource,
-                                indication = ripple(color = TextPrimary),
-                                role = Role.Button,
-                                onClick = onBack,
-                            )
-                            .semantics { contentDescription = backCd }
-                            .testTag("share_back_button"),
-                        contentAlignment = Alignment.CenterStart,
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .background(color = CardSurface, shape = CircleShape)
-                                .border(width = 1.dp, color = BorderSlate, shape = CircleShape),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                contentDescription = null,
-                                tint = TextPrimary,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
-                    }
+                    RoundBackButton(
+                        contentDescriptionText = stringResource(R.string.share_back_cd),
+                        onClick = onBack,
+                        testTag = "share_back_button",
+                    )
 
                     Spacer(modifier = Modifier.width(12.dp))
 

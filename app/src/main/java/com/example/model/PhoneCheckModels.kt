@@ -5,6 +5,138 @@ import com.example.ui.theme.GaugeAmber
 import com.example.ui.theme.GaugeAmberRed
 import com.example.ui.theme.GaugeRed
 import com.example.ui.theme.GaugeTeal
+import java.time.LocalDate
+
+enum class CheckRoute(val label: String) {
+    QUICK("Quick check"),
+    FULL("Full check"),
+}
+
+enum class ManualTestId(
+    val stepNumber: Int,
+    val title: String,
+    val introSentence: String,
+    val durationSeconds: Int,
+) {
+    SCREEN(
+        stepNumber = 1,
+        title = "Screen",
+        introSentence = "Touch every box and line on the screen with your finger. Boxes turn green.",
+        durationSeconds = 30,
+    ),
+    BUTTONS(
+        stepNumber = 2,
+        title = "Buttons",
+        introSentence = "Press the power button once. The screen goes dark. Press it again to wake the phone.",
+        durationSeconds = 45,
+    ),
+    SPEAKER(
+        stepNumber = 3,
+        title = "Speaker",
+        introSentence = "Count how many beeps play from your main speaker.",
+        durationSeconds = 30,
+    ),
+    EARPIECE(
+        stepNumber = 4,
+        title = "Earpiece",
+        introSentence = "Hold the top of your phone to your ear.",
+        durationSeconds = 30,
+    ),
+    VIBRATION(
+        stepNumber = 5,
+        title = "Vibration",
+        introSentence = "Hold your phone and count how many times it buzzes.",
+        durationSeconds = 30,
+    ),
+    MICROPHONE(
+        stepNumber = 6,
+        title = "Microphone",
+        introSentence = "Say hello loudly for 3 seconds.",
+        durationSeconds = 30,
+    ),
+    CHARGING(
+        stepNumber = 7,
+        title = "Charging",
+        introSentence = "Plug in your charger now.",
+        durationSeconds = 30,
+    ),
+    CAMERA_AND_TORCH(
+        stepNumber = 8,
+        title = "Camera and torch",
+        introSentence = "We will show your rear and front cameras, then turn on your torch light.",
+        durationSeconds = 30,
+    );
+
+    companion object {
+        const val TOTAL_FULL_CHECK_TESTS = 8
+    }
+}
+
+enum class PartCheckStatus(val label: String) {
+    PASSED("Working"),
+    FAILED("Not working"),
+    NOT_CHECKED("Not checked"),
+}
+
+data class HardwarePartsReport(
+    val touchScreen: PartCheckStatus = PartCheckStatus.NOT_CHECKED,
+    val powerButton: PartCheckStatus = PartCheckStatus.NOT_CHECKED,
+    val charging: PartCheckStatus = PartCheckStatus.NOT_CHECKED,
+    val microphone: PartCheckStatus = PartCheckStatus.NOT_CHECKED,
+    val speaker: PartCheckStatus = PartCheckStatus.NOT_CHECKED,
+    val earpiece: PartCheckStatus = PartCheckStatus.NOT_CHECKED,
+    val camera: PartCheckStatus = PartCheckStatus.NOT_CHECKED,
+    val volumeUpButton: PartCheckStatus = PartCheckStatus.NOT_CHECKED,
+    val volumeDownButton: PartCheckStatus = PartCheckStatus.NOT_CHECKED,
+    val torch: PartCheckStatus = PartCheckStatus.NOT_CHECKED,
+    val vibration: PartCheckStatus = PartCheckStatus.NOT_CHECKED,
+) {
+    fun hasAnyCheckedPart(): Boolean = listOf(
+        touchScreen,
+        powerButton,
+        charging,
+        microphone,
+        speaker,
+        earpiece,
+        camera,
+        volumeUpButton,
+        volumeDownButton,
+        torch,
+        vibration,
+    ).any { it != PartCheckStatus.NOT_CHECKED }
+}
+
+data class PermissionGrants(
+    val usageAccessGranted: Boolean = false,
+    val microphoneGranted: Boolean = false,
+    val cameraGranted: Boolean = false,
+    val usageAccessSkipped: Boolean = false,
+    val microphoneSkipped: Boolean = false,
+    val cameraSkipped: Boolean = false,
+)
+
+data class QuestionAnswers(
+    val batteryLifeAnswer: String? = null,
+    val hangFrequencyAnswer: String? = null,
+    val unexpectedShutdownAnswer: String? = null,
+    val heatAnswer: String? = null,
+) {
+    fun answerAt(index: Int): String? = when (index) {
+        0 -> batteryLifeAnswer
+        1 -> hangFrequencyAnswer
+        2 -> unexpectedShutdownAnswer
+        3 -> heatAnswer
+        else -> null
+    }
+
+    fun withAnswer(index: Int, answer: String): QuestionAnswers = when (index) {
+        0 -> copy(batteryLifeAnswer = answer)
+        1 -> copy(hangFrequencyAnswer = answer)
+        2 -> copy(unexpectedShutdownAnswer = answer)
+        3 -> copy(heatAnswer = answer)
+        else -> this
+    }
+}
 
 enum class ScoreBand(
     val label: String,
@@ -76,19 +208,71 @@ data class PartOutcome(
     val summary: String,
 )
 
+data class PhoneIssue(
+    val severity: Int,
+    val message: String,
+)
+
+data class RawCheckReadings(
+    val route: CheckRoute = CheckRoute.QUICK,
+    val checkDate: LocalDate = LocalDate.now(),
+    val mathsMedianMs: Long? = null,
+    val sortMedianMs: Long? = null,
+    val memoryAllocMedianMs: Long? = null,
+    val storageBlocksMs: Long? = null,
+    val storageBlockCount: Int = 2000,
+    val totalFrames: Int = 0,
+    val slowFramesOver24Ms: Int = 0,
+    val slowest1PctAvgMs: Double? = null,
+    val smoothnessDurationMs: Long = 0L,
+    val totalMemoryBytes: Long? = null,
+    val availableMemoryBytes: Long? = null,
+    val lowMemoryFlag: Boolean = false,
+    val totalStorageBytes: Long? = null,
+    val availableStorageBytes: Long? = null,
+    val androidVersionName: String = "",
+    val sdkInt: Int = 0,
+    val securityPatchIso: String? = null,
+    val batteryLevelPct: Int? = null,
+    val batteryTempC: Double? = null,
+    val batteryHealthCode: Int? = null,
+    val batteryCycleCount: Int? = null,
+    val userType: UserType = UserType.REGULAR,
+    val usedUsageData: Boolean = false,
+    val permissionGrants: PermissionGrants = PermissionGrants(),
+    val questionAnswers: QuestionAnswers? = null,
+    val partsReport: HardwarePartsReport = HardwarePartsReport(),
+    val rearCameraStatus: PartCheckStatus = PartCheckStatus.NOT_CHECKED,
+    val frontCameraStatus: PartCheckStatus = PartCheckStatus.NOT_CHECKED,
+    val chargerTypeLabel: String? = null,
+    val chargingSpeedLabel: String? = null,
+    val loosePortDetected: Boolean = false,
+)
+
 data class PhoneCheckResult(
     val totalScore: Int,
     val band: ScoreBand,
+    val adviceBand: ScoreBand = band,
     val userType: UserType,
     val recommendedTier: PhoneTier,
     val keepCurrentPhone: Boolean,
     val keepSummary: String?,
     val speedOutcome: PartOutcome,
+    val smoothnessOutcome: PartOutcome = PartOutcome(null, false, "Could not check"),
+    val storageSpeedOutcome: PartOutcome = PartOutcome(null, false, "Could not check"),
     val batteryOutcome: PartOutcome,
     val spaceOutcome: PartOutcome,
     val updatesOutcome: PartOutcome,
     val memoryOutcome: PartOutcome,
+    val experienceOutcome: PartOutcome = PartOutcome(null, false, "Could not check"),
+    val partsOutcome: PartOutcome = PartOutcome(null, false, "Not checked"),
     val usedUsageData: Boolean,
+    val route: CheckRoute = CheckRoute.QUICK,
+    val questionAnswers: QuestionAnswers? = null,
+    val permissionGrants: PermissionGrants = PermissionGrants(),
+    val issues: List<PhoneIssue> = emptyList(),
+    val appliedHardRules: List<String> = emptyList(),
+    val rawReadings: RawCheckReadings = RawCheckReadings(route = route),
 )
 
 fun bandForScore(score: Int): ScoreBand = when {
@@ -124,11 +308,20 @@ fun speedRatingWord(outcome: PartOutcome): String {
     }
 }
 
+fun smoothnessRatingWord(outcome: PartOutcome): String {
+    if (!outcome.available || outcome.score == null) return "Could not check"
+    return when {
+        outcome.score >= 75 -> "Fast"
+        outcome.score >= 45 -> "Slow at times"
+        else -> "Slow"
+    }
+}
+
 fun batteryRatingWord(outcome: PartOutcome): String {
     if (!outcome.available || outcome.score == null) return "Could not check"
     return when {
         outcome.score >= 75 -> "Strong"
-        outcome.score >= 50 -> "Holding up"
+        outcome.score >= 45 -> "Holding up"
         else -> "Weak"
     }
 }
@@ -142,6 +335,15 @@ fun spaceRatingWord(outcome: PartOutcome): String {
     }
 }
 
+fun memoryRatingWord(outcome: PartOutcome): String {
+    if (!outcome.available || outcome.score == null) return "Could not check"
+    return when {
+        outcome.score >= 70 -> "Plenty"
+        outcome.score >= 40 -> "Getting tight"
+        else -> "Very tight"
+    }
+}
+
 fun updatesRatingWord(outcome: PartOutcome): String {
     if (!outcome.available || outcome.score == null) return "Could not check"
     return when {
@@ -149,6 +351,47 @@ fun updatesRatingWord(outcome: PartOutcome): String {
         outcome.score >= 42 -> "Ending soon"
         else -> "No longer updated"
     }
+}
+
+fun experienceRatingWord(outcome: PartOutcome): String {
+    if (!outcome.available || outcome.score == null) return "Could not check"
+    return when {
+        outcome.score >= 75 -> "Doing well"
+        outcome.score >= 45 -> "Mixed"
+        else -> "Struggling"
+    }
+}
+
+data class FullCheckPartRow(
+    val name: String,
+    val status: PartCheckStatus,
+)
+
+fun buildFullCheckPartRows(report: HardwarePartsReport): List<FullCheckPartRow> {
+    val buttonStatuses = listOf(report.powerButton, report.volumeUpButton, report.volumeDownButton)
+    val buttonsStatus = when {
+        buttonStatuses.any { it == PartCheckStatus.FAILED } -> PartCheckStatus.FAILED
+        buttonStatuses.all { it == PartCheckStatus.PASSED } -> PartCheckStatus.PASSED
+        buttonStatuses.any { it == PartCheckStatus.PASSED } -> PartCheckStatus.PASSED
+        else -> PartCheckStatus.NOT_CHECKED
+    }
+
+    val cameraAndTorchStatus = when {
+        report.camera == PartCheckStatus.FAILED || report.torch == PartCheckStatus.FAILED -> PartCheckStatus.FAILED
+        report.camera == PartCheckStatus.PASSED || report.torch == PartCheckStatus.PASSED -> PartCheckStatus.PASSED
+        else -> PartCheckStatus.NOT_CHECKED
+    }
+
+    return listOf(
+        FullCheckPartRow("Screen", report.touchScreen),
+        FullCheckPartRow("Buttons", buttonsStatus),
+        FullCheckPartRow("Speaker", report.speaker),
+        FullCheckPartRow("Earpiece", report.earpiece),
+        FullCheckPartRow("Vibration", report.vibration),
+        FullCheckPartRow("Microphone", report.microphone),
+        FullCheckPartRow("Charging", report.charging),
+        FullCheckPartRow("Camera and torch", cameraAndTorchStatus),
+    )
 }
 
 fun tierExplanationText(userType: UserType, tier: PhoneTier): String {

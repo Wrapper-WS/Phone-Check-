@@ -16,32 +16,27 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -51,24 +46,30 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.model.CheckRoute
+import com.example.model.FullCheckPartRow
+import com.example.model.PartCheckStatus
 import com.example.model.PartOutcome
 import com.example.model.PhoneCheckResult
+import com.example.model.PhoneIssue
 import com.example.model.PhoneTier
 import com.example.model.batteryRatingWord
+import com.example.model.buildFullCheckPartRows
+import com.example.model.experienceRatingWord
+import com.example.model.memoryRatingWord
+import com.example.model.smoothnessRatingWord
 import com.example.model.spaceRatingWord
 import com.example.model.speedRatingWord
 import com.example.model.tierExplanationText
 import com.example.model.updatesRatingWord
+import com.example.ui.components.PhoneCheckScaffold
 import com.example.ui.components.PrimaryTealButton
-import com.example.ui.theme.BgMidnight
+import com.example.ui.components.RoundBackButton
 import com.example.ui.theme.BorderSlate
 import com.example.ui.theme.CardSurface
 import com.example.ui.theme.GaugeAmber
@@ -101,38 +102,85 @@ fun WhyScreen(
     modifier: Modifier = Modifier,
 ) {
     val items = remember(result) {
-        listOf(
-            buildBarItem(
-                title = "Speed",
-                ratingWord = speedRatingWord(result.speedOutcome),
-                outcome = result.speedOutcome,
-            ),
-            buildBarItem(
-                title = "Battery",
-                ratingWord = batteryRatingWord(result.batteryOutcome),
-                outcome = result.batteryOutcome,
-            ),
-            buildBarItem(
-                title = "Space",
-                ratingWord = spaceRatingWord(result.spaceOutcome),
-                outcome = result.spaceOutcome,
-            ),
-            buildBarItem(
-                title = "Updates",
-                ratingWord = updatesRatingWord(result.updatesOutcome),
-                outcome = result.updatesOutcome,
-            ),
-        )
+        buildList {
+            add(
+                buildBarItem(
+                    title = "Speed",
+                    ratingWord = speedRatingWord(result.speedOutcome),
+                    outcome = result.speedOutcome,
+                ),
+            )
+            add(
+                buildBarItem(
+                    title = "Smoothness",
+                    ratingWord = smoothnessRatingWord(result.smoothnessOutcome),
+                    outcome = result.smoothnessOutcome,
+                ),
+            )
+            add(
+                buildBarItem(
+                    title = "Battery",
+                    ratingWord = batteryRatingWord(result.batteryOutcome),
+                    outcome = result.batteryOutcome,
+                ),
+            )
+            add(
+                buildBarItem(
+                    title = "Space",
+                    ratingWord = spaceRatingWord(result.spaceOutcome),
+                    outcome = result.spaceOutcome,
+                ),
+            )
+            add(
+                buildBarItem(
+                    title = "Memory",
+                    ratingWord = memoryRatingWord(result.memoryOutcome),
+                    outcome = result.memoryOutcome,
+                ),
+            )
+            add(
+                buildBarItem(
+                    title = "Updates",
+                    ratingWord = updatesRatingWord(result.updatesOutcome),
+                    outcome = result.updatesOutcome,
+                ),
+            )
+            add(
+                buildBarItem(
+                    title = "Your experience",
+                    ratingWord = experienceRatingWord(result.experienceOutcome),
+                    outcome = result.experienceOutcome,
+                ),
+            )
+        }
     }
 
-    val animatedValues = remember(result) {
-        items.map { Animatable(0f) }
+    val partRows = remember(result) {
+        if (result.route == CheckRoute.FULL) {
+            buildFullCheckPartRows(result.rawReadings.partsReport)
+        } else {
+            emptyList()
+        }
+    }
+    val workingPartsCount = remember(partRows) {
+        partRows.count { it.status == PartCheckStatus.PASSED }
+    }
+    val hasPartsFailure = remember(partRows) {
+        partRows.any { it.status == PartCheckStatus.FAILED }
+    }
+    val hasAnyCheckedPart = remember(partRows) {
+        partRows.any { it.status != PartCheckStatus.NOT_CHECKED }
+    }
+
+    val totalAnimatedBars = items.size + if (result.route == CheckRoute.FULL) 1 else 0
+    val animatedValues = remember(result, totalAnimatedBars) {
+        List(totalAnimatedBars) { Animatable(0f) }
     }
 
     LaunchedEffect(result) {
         items.forEachIndexed { index, item ->
             launch {
-                delay(index * 100L)
+                delay(index * 90L)
                 animatedValues[index].animateTo(
                     targetValue = item.progress,
                     animationSpec = tween(
@@ -142,16 +190,30 @@ fun WhyScreen(
                 )
             }
         }
+        if (result.route == CheckRoute.FULL && animatedValues.size > items.size) {
+            val partsProgress = if (partRows.isNotEmpty()) {
+                workingPartsCount.toFloat() / partRows.size.toFloat()
+            } else {
+                0f
+            }
+            launch {
+                delay(items.size * 90L)
+                animatedValues[items.size].animateTo(
+                    targetValue = partsProgress,
+                    animationSpec = tween(
+                        durationMillis = 800,
+                        easing = BarEaseOut,
+                    ),
+                )
+            }
+        }
     }
 
-    Surface(
-        modifier = modifier.fillMaxSize(),
-        color = BgMidnight,
-    ) {
+    PhoneCheckScaffold(modifier = modifier) { innerPadding ->
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.safeDrawing),
+                .padding(innerPadding),
         ) {
             val horizontalPad = if (maxWidth < 340.dp) 16.dp else 24.dp
             val minContentHeight = (maxHeight - 32.dp).coerceAtLeast(0.dp)
@@ -171,38 +233,11 @@ fun WhyScreen(
                     verticalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
-                        // Round 44dp Back Button with 48dp touch target
-                        val backCd = stringResource(R.string.why_back_cd)
-                        val interactionSource = remember { MutableInteractionSource() }
-                        Box(
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(CircleShape)
-                                .clickable(
-                                    interactionSource = interactionSource,
-                                    indication = ripple(color = TextPrimary),
-                                    role = Role.Button,
-                                    onClick = onBack,
-                                )
-                                .semantics { contentDescription = backCd }
-                                .testTag("why_back_button"),
-                            contentAlignment = Alignment.CenterStart,
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .background(color = CardSurface, shape = CircleShape)
-                                    .border(width = 1.dp, color = BorderSlate, shape = CircleShape),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                    contentDescription = null,
-                                    tint = TextPrimary,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            }
-                        }
+                        RoundBackButton(
+                            contentDescriptionText = stringResource(R.string.why_back_cd),
+                            onClick = onBack,
+                            testTag = "why_back_button",
+                        )
 
                         Spacer(modifier = Modifier.height(16.dp))
 
@@ -238,7 +273,41 @@ fun WhyScreen(
                                         wordColor = item.wordColor,
                                     )
                                 }
+
+                                if (result.route == CheckRoute.FULL && partRows.isNotEmpty()) {
+                                    val partsColor = when {
+                                        !hasAnyCheckedPart -> TextMuted
+                                        !hasPartsFailure -> GaugeTeal
+                                        workingPartsCount >= 6 -> GaugeAmber
+                                        else -> GaugeRed
+                                    }
+                                    val partsBarColor = if (!hasAnyCheckedPart) TrackNavy else partsColor
+
+                                    HorizontalDivider(
+                                        thickness = 1.dp,
+                                        color = BorderSlate.copy(alpha = 0.5f),
+                                    )
+
+                                    BreakdownProgressRow(
+                                        title = stringResource(R.string.why_parts_heading),
+                                        ratingWord = stringResource(
+                                            R.string.why_parts_working_summary,
+                                            workingPartsCount,
+                                            partRows.size,
+                                        ),
+                                        progress = animatedValues.getOrNull(items.size)?.value ?: 0f,
+                                        barColor = partsBarColor,
+                                        wordColor = partsColor,
+                                    )
+
+                                    PartsBreakdownList(partRows = partRows)
+                                }
                             }
+                        }
+
+                        if (result.issues.isNotEmpty()) {
+                            Spacer(modifier = Modifier.height(18.dp))
+                            WhyIssuesCard(issues = result.issues)
                         }
 
                         Spacer(modifier = Modifier.height(18.dp))
@@ -383,6 +452,49 @@ private fun BreakdownProgressRow(
 }
 
 @Composable
+private fun PartsBreakdownList(
+    partRows: List<FullCheckPartRow>,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 6.dp)
+            .testTag("why_parts_list"),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        partRows.forEach { row ->
+            val statusColor = when (row.status) {
+                PartCheckStatus.PASSED -> GaugeTeal
+                PartCheckStatus.FAILED -> GaugeRed
+                PartCheckStatus.NOT_CHECKED -> TextMuted
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = row.name,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
+                    color = TextPrimary,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = row.status.label,
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                    ),
+                    color = statusColor,
+                    textAlign = TextAlign.End,
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun TierSegmentedControl(
     selectedTier: PhoneTier,
 ) {
@@ -449,4 +561,58 @@ private fun buildBarItem(
         barColor = color,
         wordColor = color,
     )
+}
+
+@Composable
+private fun WhyIssuesCard(
+    issues: List<PhoneIssue>,
+) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("why_issues_card"),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = CardSurface),
+        border = BorderStroke(1.dp, BorderSlate),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.why_issues_heading),
+                style = MaterialTheme.typography.titleLarge,
+                color = TextPrimary,
+            )
+
+            issues.forEach { issue ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .padding(top = 7.dp)
+                            .size(8.dp)
+                            .background(
+                                color = if (issue.severity >= 75) GaugeRed else GaugeAmber,
+                                shape = CircleShape,
+                            ),
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Text(
+                        text = issue.message,
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontSize = 14.sp,
+                            lineHeight = 20.sp,
+                        ),
+                        color = TextPrimary,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+    }
 }

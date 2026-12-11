@@ -13,24 +13,22 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -51,13 +49,17 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.model.CheckRoute
 import com.example.model.PhoneCheckResult
+import com.example.model.PhoneIssue
 import com.example.ui.components.HalfCircleGauge
+import com.example.ui.components.PhoneCheckScaffold
 import com.example.ui.components.PrimaryTealButton
 import com.example.ui.components.SecondaryOutlineButton
-import com.example.ui.theme.BgMidnight
 import com.example.ui.theme.BorderSlate
 import com.example.ui.theme.CardSurface
+import com.example.ui.theme.GaugeAmber
+import com.example.ui.theme.GaugeRed
 import com.example.ui.theme.SpaceGroteskFontFamily
 import com.example.ui.theme.TealPrimary
 import com.example.ui.theme.TextMuted
@@ -74,6 +76,7 @@ fun ResultScreen(
     onAnimationFinished: () -> Unit,
     onSeeWhy: () -> Unit,
     onShareScore: () -> Unit,
+    onRunFullCheck: () -> Unit,
     onCheckAgain: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -126,14 +129,11 @@ fun ResultScreen(
         (gaugeProgress.value * 100f).roundToInt().coerceIn(0, result.totalScore)
     }
 
-    Surface(
-        modifier = modifier.fillMaxSize(),
-        color = BgMidnight,
-    ) {
+    PhoneCheckScaffold(modifier = modifier) { innerPadding ->
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.safeDrawing),
+                .padding(innerPadding),
         ) {
             val horizontalPad = if (maxWidth < 340.dp) 16.dp else 24.dp
             val minContentHeight = (maxHeight - 32.dp).coerceAtLeast(0.dp)
@@ -169,11 +169,39 @@ fun ResultScreen(
                                 style = MaterialTheme.typography.titleLarge,
                                 color = TextPrimary,
                             )
-                            Text(
-                                text = stringResource(R.string.result_top_today),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = TextMuted,
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .background(
+                                            color = CardSurface,
+                                            shape = RoundedCornerShape(percent = 50),
+                                        )
+                                        .border(
+                                            width = 1.dp,
+                                            color = BorderSlate,
+                                            shape = RoundedCornerShape(percent = 50),
+                                        )
+                                        .padding(horizontal = 12.dp, vertical = 4.dp)
+                                        .testTag("result_route_chip"),
+                                ) {
+                                    Text(
+                                        text = result.route.label,
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = TextMuted,
+                                        ),
+                                    )
+                                }
+                                Text(
+                                    text = stringResource(R.string.result_top_today),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = TextMuted,
+                                )
+                            }
                         }
 
                         Spacer(modifier = Modifier.height(22.dp))
@@ -238,7 +266,7 @@ fun ResultScreen(
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
                             Text(
-                                text = result.band.verdictHeading,
+                                text = result.adviceBand.verdictHeading,
                                 style = MaterialTheme.typography.headlineMedium,
                                 color = TextPrimary,
                                 textAlign = TextAlign.Center,
@@ -248,7 +276,7 @@ fun ResultScreen(
                             Spacer(modifier = Modifier.height(8.dp))
 
                             Text(
-                                text = result.band.verdictBody,
+                                text = result.adviceBand.verdictBody,
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = TextMuted,
                                 textAlign = TextAlign.Center,
@@ -256,6 +284,10 @@ fun ResultScreen(
                         }
 
                         Spacer(modifier = Modifier.height(22.dp))
+
+                        ResultIssuesCard(issues = result.issues)
+
+                        Spacer(modifier = Modifier.height(14.dp))
 
                         Card(
                             modifier = Modifier
@@ -356,6 +388,16 @@ fun ResultScreen(
                             testTag = "result_share_button",
                         )
 
+                        if (result.route == CheckRoute.QUICK) {
+                            Spacer(modifier = Modifier.height(10.dp))
+
+                            SecondaryOutlineButton(
+                                text = stringResource(R.string.result_run_full_check_cta),
+                                onClick = onRunFullCheck,
+                                testTag = "result_run_full_check_button",
+                            )
+                        }
+
                         Spacer(modifier = Modifier.height(10.dp))
 
                         SecondaryOutlineButton(
@@ -364,6 +406,80 @@ fun ResultScreen(
                             testTag = "result_check_again_button",
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ResultIssuesCard(
+    issues: List<PhoneIssue>,
+) {
+    val visibleIssues = issues.take(4)
+    val hiddenCount = (issues.size - visibleIssues.size).coerceAtLeast(0)
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("result_issues_card"),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = CardSurface),
+        border = BorderStroke(1.dp, BorderSlate),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.result_issues_heading),
+                style = MaterialTheme.typography.titleMedium,
+                color = TextPrimary,
+            )
+
+            if (visibleIssues.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.result_no_issues),
+                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
+                    color = TextMuted,
+                    modifier = Modifier.testTag("result_no_issues_text"),
+                )
+            } else {
+                visibleIssues.forEach { issue ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .padding(top = 7.dp)
+                                .size(8.dp)
+                                .background(
+                                    color = if (issue.severity >= 75) GaugeRed else GaugeAmber,
+                                    shape = CircleShape,
+                                ),
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Text(
+                            text = issue.message,
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontSize = 14.sp,
+                                lineHeight = 20.sp,
+                            ),
+                            color = TextPrimary,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+
+                if (hiddenCount > 0) {
+                    Text(
+                        text = stringResource(R.string.result_issues_more, hiddenCount),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextMuted,
+                    )
                 }
             }
         }

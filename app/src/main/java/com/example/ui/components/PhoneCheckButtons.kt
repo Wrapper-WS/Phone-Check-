@@ -86,6 +86,7 @@ fun SecondaryOutlineButton(
                 fontWeight = FontWeight.Medium,
                 color = TextPrimary,
             ),
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
         )
     }
 }

@@ -11,14 +11,53 @@
     <string name="start_item_1_title">How quick your phone feels</string>
     <string name="start_item_2_title">Battery, space and updates</string>
     <string name="start_item_3_title">How you use it every day</string>
-    <string name="start_cta_button">Check my phone</string>
-    <string name="start_privacy_note">Takes about one minute. Your information stays on your phone.</string>
+    <string name="start_privacy_note">Your information stays on your phone.</string>
 
-    <!-- Usage Permission Prompt -->
-    <string name="usage_prompt_title">Help us understand how you use your phone</string>
-    <string name="usage_prompt_body">To tell you which type of phone suits you, we need to see which apps you use and for how long. This stays on your phone and is never sent anywhere.</string>
-    <string name="usage_prompt_allow">Allow</string>
-    <string name="usage_prompt_skip">Skip for now</string>
+    <!-- Choose Your Check Screen -->
+    <string name="choose_back_cd">Back to start</string>
+    <string name="choose_heading">Choose your check</string>
+    <string name="choose_quick_title">Quick check</string>
+    <string name="choose_quick_desc">About 1 minute. Checks speed, battery, space and updates, and asks you a few questions.</string>
+    <string name="choose_full_title">Full check</string>
+    <string name="choose_full_badge">Most accurate</string>
+    <string name="choose_full_desc">About 6 minutes. Everything in the quick check, plus tests for your screen, buttons, speaker, microphone, charging port, camera and torch.</string>
+    <string name="choose_continue_cta">Continue</string>
+
+    <!-- Permissions Screen -->
+    <string name="permissions_back_cd">Back to choose check</string>
+    <string name="permissions_heading">Allow these once, then nothing will interrupt you</string>
+    <string name="permissions_usage_title">Usage Access</string>
+    <string name="permissions_usage_reason">So we can see how you use your phone. This stays on your phone.</string>
+    <string name="permissions_mic_title">Microphone</string>
+    <string name="permissions_mic_reason">For the microphone test.</string>
+    <string name="permissions_camera_title">Camera</string>
+    <string name="permissions_camera_reason">For the camera test.</string>
+    <string name="permissions_allow_continue_cta">Allow and continue</string>
+    <string name="permissions_skip_cta">Skip for now</string>
+    <string name="permissions_granted_cd">Allowed</string>
+    <string name="permissions_pending_cd">Waiting for permission</string>
+
+    <!-- Questions Screen -->
+    <string name="questions_back_cd">Back</string>
+    <string name="questions_step_label">Question %1$d of %2$d</string>
+    <string name="q1_prompt">How long does your battery last on a normal day after a full charge?</string>
+    <string name="q1_a1">Less than 5 hours</string>
+    <string name="q1_a2">5 to 8 hours</string>
+    <string name="q1_a3">8 to 12 hours</string>
+    <string name="q1_a4">More than 12 hours</string>
+    <string name="q2_prompt">How often does your phone hang or become slow?</string>
+    <string name="q2_a1">Never</string>
+    <string name="q2_a2">Sometimes</string>
+    <string name="q2_a3">Often</string>
+    <string name="q2_a4">All the time</string>
+    <string name="q3_prompt">Has your phone ever switched off, restarted or gone dark by itself?</string>
+    <string name="q3_a1">Never</string>
+    <string name="q3_a2">Once or twice</string>
+    <string name="q3_a3">Often</string>
+    <string name="q4_prompt">Does your phone get very hot?</string>
+    <string name="q4_a1">Rarely</string>
+    <string name="q4_a2">Sometimes</string>
+    <string name="q4_a3">Often</string>
 
     <!-- Checking Screen -->
     <string name="checking_top_title">Checking your phone</string>
@@ -31,8 +70,6 @@
     <string name="checking_step_updates">Updates</string>
     <string name="checking_bottom_note">Please do not close the app.</string>
     <string name="checking_step_done_cd">Finished</string>
-    <string name="checking_step_active_cd">Checking now</string>
-    <string name="checking_step_waiting_cd">Waiting</string>
 
     <!-- Result Screen -->
     <string name="result_top_title">Your result</string>
@@ -43,15 +80,18 @@
     <string name="result_keep_phone_value">Keep this phone</string>
     <string name="result_see_why_cta">See why</string>
     <string name="result_share_cta">Make a share card</string>
+    <string name="result_run_full_check_cta">Run the full check for a more accurate result</string>
     <string name="result_check_again_cta">Check again</string>
+    <string name="result_issues_heading">What we found</string>
+    <string name="result_no_issues">No problems found</string>
+    <string name="result_issues_more">See %1$d more in See why</string>
 
     <!-- Why Screen -->
     <string name="why_back_cd">Back to your result</string>
     <string name="why_heading">Why your phone scored %1$d</string>
-    <string name="why_row_speed">Speed</string>
-    <string name="why_row_battery">Battery</string>
-    <string name="why_row_space">Space</string>
-    <string name="why_row_updates">Updates</string>
+    <string name="why_issues_heading">Problems found</string>
+    <string name="why_parts_heading">Parts</string>
+    <string name="why_parts_working_summary">%1$d of %2$d working</string>
     <string name="why_next_phone_heading">Best next phone for you</string>
     <string name="why_save_result_cta">Save my result</string>
     <string name="why_saved_confirmation">Saved</string>
@@ -77,4 +117,75 @@
     <string name="share_intent_text">My phone scored %1$d out of 100. What is yours? Check on Phone Check.</string>
     <string name="share_intent_text_named">%1$s\'s phone scored %2$d out of 100. What is yours? Check on Phone Check.</string>
     <string name="share_chooser_title">Share your Phone Check score</string>
+
+    <!-- Manual Test Runner -->
+    <string name="manual_test_progress">Test %1$d of %2$d</string>
+    <string name="manual_test_start_cta">Start</string>
+    <string name="manual_test_working_label">Working</string>
+    <string name="manual_test_timeout_heading">This part did not finish.</string>
+    <string name="manual_test_try_again_cta">Try again</string>
+    <string name="manual_test_continue_anyway_cta">Continue anyway</string>
+    <string name="manual_test_skip_cta">Skip this test</string>
+    <string name="manual_test_seconds_left">%1$ds</string>
+
+    <!-- Screen Touch Test -->
+    <string name="screen_test_top_prompt">Touch every box and both lines</string>
+    <string name="screen_test_count_label">%1$d / %2$d</string>
+
+    <!-- Buttons Test -->
+    <string name="buttons_test_volume_up">Volume up</string>
+    <string name="buttons_test_volume_down">Volume down</string>
+    <string name="buttons_test_power">Power button</string>
+    <string name="buttons_test_press_volume_up">Press the volume up button</string>
+    <string name="buttons_test_press_volume_down">Press the volume down button</string>
+    <string name="buttons_test_press_power">Press power, then wake the phone</string>
+    <string name="buttons_test_power_waking">Screen went dark. Press power again to wake</string>
+    <string name="buttons_test_done_status">Working</string>
+
+    <!-- Speaker & Earpiece Tests -->
+    <string name="audio_test_prompt">How many beeps did you hear?</string>
+    <string name="audio_test_play_again">Play again</string>
+    <string name="audio_test_playing_status">Playing beeps…</string>
+    <string name="audio_test_choose_status">Tap the number of beeps you heard</string>
+    <string name="earpiece_test_note">Hold the top of your phone to your ear. If you hear nothing, tap below.</string>
+    <string name="earpiece_test_heard_nothing">I heard nothing</string>
+
+    <!-- Vibration Test -->
+    <string name="vibration_test_prompt">How many buzzes did you feel?</string>
+    <string name="vibration_test_buzzing_status">Buzzing…</string>
+    <string name="vibration_test_choose_status">Tap the number of buzzes you felt</string>
+    <string name="vibration_test_buzz_again">Buzz again</string>
+    <string name="vibration_test_no_hardware">This phone does not have a vibrator.</string>
+
+    <!-- Microphone Test -->
+    <string name="mic_test_prompt">Say hello loudly for 3 seconds</string>
+    <string name="mic_test_listening">Listening…</string>
+    <string name="mic_test_retry_prompt">Nothing clear was picked up yet. Speak louder and try again.</string>
+    <string name="mic_test_listen_again">Listen again</string>
+    <string name="mic_test_permission_skipped">Microphone permission was skipped earlier.</string>
+
+    <!-- Charging Test -->
+    <string name="charging_test_waiting">Waiting for your charger…</string>
+    <string name="charging_test_waiting_hint">Plug in your charging cable or place on a wireless charger.</string>
+    <string name="charging_test_wiggle_message">Now gently move the cable. We are checking that charging does not cut out.</string>
+    <string name="charging_test_type_label">Charger type</string>
+    <string name="charging_test_speed_label">Estimated speed</string>
+    <string name="charging_test_watching_seconds">Checking stability: %1$ds</string>
+    <string name="charging_test_loose_port">Loose port</string>
+
+    <!-- Camera and Torch Test -->
+    <string name="camera_test_rear_title">Rear camera</string>
+    <string name="camera_test_front_title">Front camera</string>
+    <string name="camera_test_torch_title">Torch light</string>
+    <string name="camera_test_clear_question">Do you see a clear picture?</string>
+    <string name="camera_test_torch_question">Did the light turn on?</string>
+    <string name="camera_test_yes">Yes</string>
+    <string name="camera_test_no">No</string>
+    <string name="camera_test_capturing_status">Looking at live picture (%1$ds)…</string>
+    <string name="camera_test_torch_on_status">Torch is on (%1$ds)…</string>
+    <string name="camera_test_permission_skipped">Camera access was skipped. Continuing to torch check…</string>
+
+    <!-- Almost Done Screen -->
+    <string name="almost_done_heading">Almost done</string>
+    <string name="almost_done_subtitle">Putting your final score together…</string>
 </resources>
