@@ -90,7 +90,12 @@ fun PhoneCheckNavHost(
 
         composable(NavRoutes.HIDDEN_TEST_NOTES) {
             val latestResult = uiState.lastCompletedResult ?: uiState.result
-            val readings = latestResult?.rawReadings ?: uiState.snapshotReadings ?: RawCheckReadings()
+            val baseReadings = latestResult?.rawReadings ?: uiState.snapshotReadings ?: RawCheckReadings()
+            val readings = if (uiState.manualAttemptLogs.isNotEmpty()) {
+                baseReadings.copy(manualAttemptLogs = uiState.manualAttemptLogs)
+            } else {
+                baseReadings
+            }
             HiddenTestNotesScreen(
                 readings = readings,
                 result = latestResult,
@@ -184,9 +189,15 @@ fun PhoneCheckNavHost(
                 onSelectAnswer = { index, answer ->
                     val completedAll = viewModel.answerQuestion(index, answer)
                     if (completedAll) {
-                        viewModel.startChecking()
-                        navController.navigate(NavRoutes.CHECKING) {
-                            launchSingleTop = true
+                        if (uiState.selectedRoute == CheckRoute.FULL) {
+                            navController.navigate(NavRoutes.MANUAL_SCREEN_TEST) {
+                                launchSingleTop = true
+                            }
+                        } else {
+                            viewModel.startChecking()
+                            navController.navigate(NavRoutes.CHECKING) {
+                                launchSingleTop = true
+                            }
                         }
                     }
                 },
@@ -215,12 +226,7 @@ fun PhoneCheckNavHost(
 
             LaunchedEffect(uiState.checkingPhase) {
                 if (uiState.checkingPhase is CheckingPhase.Finished) {
-                    val nextRoute = if (uiState.selectedRoute == CheckRoute.FULL) {
-                        NavRoutes.MANUAL_SCREEN_TEST
-                    } else {
-                        NavRoutes.RESULT
-                    }
-                    navController.navigate(nextRoute) {
+                    navController.navigate(NavRoutes.RESULT) {
                         popUpTo(NavRoutes.START) {
                             inclusive = false
                         }
@@ -229,10 +235,7 @@ fun PhoneCheckNavHost(
                 }
             }
 
-            BackHandler {
-                viewModel.cancelChecking()
-                navController.popBackStack(NavRoutes.START, inclusive = false)
-            }
+            BackHandler(enabled = true) {}
 
             CheckingScreen(uiState = uiState)
         }
@@ -267,6 +270,7 @@ fun PhoneCheckNavHost(
 
         composable(NavRoutes.MANUAL_SPEAKER_TEST) {
             SpeakerTestScreen(
+                onAttemptRecorded = viewModel::recordManualAttempt,
                 onResult = { status ->
                     viewModel.recordSpeakerResult(status)
                     navController.navigate(NavRoutes.MANUAL_EARPIECE_TEST) {
@@ -281,6 +285,7 @@ fun PhoneCheckNavHost(
 
         composable(NavRoutes.MANUAL_EARPIECE_TEST) {
             EarpieceTestScreen(
+                onAttemptRecorded = viewModel::recordManualAttempt,
                 onResult = { status ->
                     viewModel.recordEarpieceResult(status)
                     navController.navigate(NavRoutes.MANUAL_VIBRATION_TEST) {
@@ -295,6 +300,7 @@ fun PhoneCheckNavHost(
 
         composable(NavRoutes.MANUAL_VIBRATION_TEST) {
             VibrationTestScreen(
+                onAttemptRecorded = viewModel::recordManualAttempt,
                 onResult = { status ->
                     viewModel.recordVibrationResult(status)
                     navController.navigate(NavRoutes.MANUAL_MICROPHONE_TEST) {
@@ -339,7 +345,6 @@ fun PhoneCheckNavHost(
             CameraTorchTestScreen(
                 onResult = { outcome ->
                     viewModel.recordCameraTorchResult(outcome)
-                    viewModel.finalizeManualTestsAndComputeResult()
                     navController.navigate(NavRoutes.ALMOST_DONE) {
                         popUpTo(NavRoutes.START) {
                             inclusive = false
@@ -353,7 +358,8 @@ fun PhoneCheckNavHost(
         composable(NavRoutes.ALMOST_DONE) {
             AlmostDoneScreen(
                 onFinished = {
-                    navController.navigate(NavRoutes.RESULT) {
+                    viewModel.startChecking()
+                    navController.navigate(NavRoutes.CHECKING) {
                         popUpTo(NavRoutes.START) {
                             inclusive = false
                         }

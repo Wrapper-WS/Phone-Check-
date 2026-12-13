@@ -21,7 +21,7 @@ enum class ManualTestId(
     SCREEN(
         stepNumber = 1,
         title = "Screen",
-        introSentence = "Touch every box and line on the screen with your finger. Boxes turn green.",
+        introSentence = "Touch every box on the screen with your finger. Boxes turn green.",
         durationSeconds = 30,
     ),
     BUTTONS(
@@ -213,6 +213,12 @@ data class PhoneIssue(
     val message: String,
 )
 
+data class ManualTestAttemptLog(
+    val testName: String,
+    val playedCount: Int,
+    val chosenCount: Int?,
+)
+
 data class RawCheckReadings(
     val route: CheckRoute = CheckRoute.QUICK,
     val checkDate: LocalDate = LocalDate.now(),
@@ -247,6 +253,7 @@ data class RawCheckReadings(
     val chargerTypeLabel: String? = null,
     val chargingSpeedLabel: String? = null,
     val loosePortDetected: Boolean = false,
+    val manualAttemptLogs: List<ManualTestAttemptLog> = emptyList(),
 )
 
 data class PhoneCheckResult(
@@ -365,9 +372,19 @@ fun experienceRatingWord(outcome: PartOutcome): String {
 data class FullCheckPartRow(
     val name: String,
     val status: PartCheckStatus,
+    val detail: String? = null,
 )
 
-fun buildFullCheckPartRows(report: HardwarePartsReport): List<FullCheckPartRow> {
+fun buildFullCheckPartRows(report: HardwarePartsReport): List<FullCheckPartRow> =
+    buildFullCheckPartRows(
+        RawCheckReadings(
+            route = CheckRoute.FULL,
+            partsReport = report,
+        ),
+    )
+
+fun buildFullCheckPartRows(readings: RawCheckReadings): List<FullCheckPartRow> {
+    val report = readings.partsReport
     val buttonStatuses = listOf(report.powerButton, report.volumeUpButton, report.volumeDownButton)
     val buttonsStatus = when {
         buttonStatuses.any { it == PartCheckStatus.FAILED } -> PartCheckStatus.FAILED
@@ -375,22 +392,80 @@ fun buildFullCheckPartRows(report: HardwarePartsReport): List<FullCheckPartRow> 
         buttonStatuses.any { it == PartCheckStatus.PASSED } -> PartCheckStatus.PASSED
         else -> PartCheckStatus.NOT_CHECKED
     }
+    val buttonFailureDetail = buildList {
+        if (report.volumeUpButton == PartCheckStatus.FAILED) add("Volume up not responding")
+        if (report.volumeDownButton == PartCheckStatus.FAILED) add("Volume down not responding")
+        if (report.powerButton == PartCheckStatus.FAILED) add("Power button not responding")
+    }.takeIf { it.isNotEmpty() }?.joinToString(", ")
 
     val cameraAndTorchStatus = when {
         report.camera == PartCheckStatus.FAILED || report.torch == PartCheckStatus.FAILED -> PartCheckStatus.FAILED
         report.camera == PartCheckStatus.PASSED || report.torch == PartCheckStatus.PASSED -> PartCheckStatus.PASSED
         else -> PartCheckStatus.NOT_CHECKED
     }
+    val cameraTorchDetail = buildList {
+        if (readings.rearCameraStatus == PartCheckStatus.FAILED) add("Rear camera not clear")
+        if (readings.frontCameraStatus == PartCheckStatus.FAILED) add("Front camera not clear")
+        if (report.camera == PartCheckStatus.FAILED &&
+            readings.rearCameraStatus != PartCheckStatus.FAILED &&
+            readings.frontCameraStatus != PartCheckStatus.FAILED
+        ) {
+            add("Camera not clear")
+        }
+        if (report.torch == PartCheckStatus.FAILED) add("Torch did not turn on")
+    }.takeIf { it.isNotEmpty() }?.joinToString(", ")
+
+    val chargingDetail = if (report.charging == PartCheckStatus.FAILED) {
+        if (readings.loosePortDetected) {
+            "Charging kept cutting out"
+        } else {
+            "Charger not detected"
+        }
+    } else {
+        null
+    }
 
     return listOf(
-        FullCheckPartRow("Screen", report.touchScreen),
-        FullCheckPartRow("Buttons", buttonsStatus),
-        FullCheckPartRow("Speaker", report.speaker),
-        FullCheckPartRow("Earpiece", report.earpiece),
-        FullCheckPartRow("Vibration", report.vibration),
-        FullCheckPartRow("Microphone", report.microphone),
-        FullCheckPartRow("Charging", report.charging),
-        FullCheckPartRow("Camera and torch", cameraAndTorchStatus),
+        FullCheckPartRow(
+            name = "Screen",
+            status = report.touchScreen,
+            detail = if (report.touchScreen == PartCheckStatus.FAILED) "Part of the screen not responding" else null,
+        ),
+        FullCheckPartRow(
+            name = "Buttons",
+            status = buttonsStatus,
+            detail = buttonFailureDetail,
+        ),
+        FullCheckPartRow(
+            name = "Speaker",
+            status = report.speaker,
+            detail = if (report.speaker == PartCheckStatus.FAILED) "Speaker weak or not responding" else null,
+        ),
+        FullCheckPartRow(
+            name = "Earpiece",
+            status = report.earpiece,
+            detail = if (report.earpiece == PartCheckStatus.FAILED) "Earpiece weak or not responding" else null,
+        ),
+        FullCheckPartRow(
+            name = "Vibration",
+            status = report.vibration,
+            detail = if (report.vibration == PartCheckStatus.FAILED) "Vibration not responding" else null,
+        ),
+        FullCheckPartRow(
+            name = "Microphone",
+            status = report.microphone,
+            detail = if (report.microphone == PartCheckStatus.FAILED) "Microphone could not pick up voice" else null,
+        ),
+        FullCheckPartRow(
+            name = "Charging",
+            status = report.charging,
+            detail = chargingDetail,
+        ),
+        FullCheckPartRow(
+            name = "Camera and torch",
+            status = cameraAndTorchStatus,
+            detail = cameraTorchDetail,
+        ),
     )
 }
 

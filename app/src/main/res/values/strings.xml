@@ -122,14 +122,15 @@
     <string name="manual_test_progress">Test %1$d of %2$d</string>
     <string name="manual_test_start_cta">Start</string>
     <string name="manual_test_working_label">Working</string>
-    <string name="manual_test_timeout_heading">This part did not finish.</string>
+    <string name="manual_test_result_heading">Test complete</string>
+    <string name="manual_test_retry_hint">If you missed something, try again and see if the result changes.</string>
     <string name="manual_test_try_again_cta">Try again</string>
-    <string name="manual_test_continue_anyway_cta">Continue anyway</string>
+    <string name="manual_test_continue_cta">Continue</string>
     <string name="manual_test_skip_cta">Skip this test</string>
     <string name="manual_test_seconds_left">%1$ds</string>
 
     <!-- Screen Touch Test -->
-    <string name="screen_test_top_prompt">Touch every box and both lines</string>
+    <string name="screen_test_top_prompt">Touch every box</string>
     <string name="screen_test_count_label">%1$d / %2$d</string>
 
     <!-- Buttons Test -->
@@ -147,15 +148,28 @@
     <string name="audio_test_play_again">Play again</string>
     <string name="audio_test_playing_status">Playing beeps…</string>
     <string name="audio_test_choose_status">Tap the number of beeps you heard</string>
+    <string name="audio_test_retry_mismatch">That did not match. Listen again.</string>
     <string name="earpiece_test_note">Hold the top of your phone to your ear. If you hear nothing, tap below.</string>
     <string name="earpiece_test_heard_nothing">I heard nothing</string>
+    <string name="speaker_test_heard_nothing">I heard nothing</string>
+    <string name="speaker_test_mismatch_summary">The number you chose did not match the beeps we played. This can mean the speaker is weak or not working.</string>
+    <string name="speaker_test_nothing_summary">You reported hearing nothing from the speaker. This can mean the speaker is weak or not working.</string>
+    <string name="speaker_test_no_answer_summary">No answer was chosen before time ran out. This can mean the speaker is weak or not working.</string>
+    <string name="earpiece_test_mismatch_summary">The number you chose did not match the beeps we played. This can mean the earpiece is weak or not working.</string>
+    <string name="earpiece_test_nothing_summary">You reported hearing nothing from the earpiece. This can mean the earpiece is weak or not working.</string>
+    <string name="earpiece_test_no_answer_summary">No answer was chosen before time ran out. This can mean the earpiece is weak or not working.</string>
 
     <!-- Vibration Test -->
     <string name="vibration_test_prompt">How many buzzes did you feel?</string>
     <string name="vibration_test_buzzing_status">Buzzing…</string>
     <string name="vibration_test_choose_status">Tap the number of buzzes you felt</string>
-    <string name="vibration_test_buzz_again">Buzz again</string>
+    <string name="vibration_test_play_again">Play again</string>
+    <string name="vibration_test_felt_nothing">I felt nothing</string>
+    <string name="vibration_test_retry_mismatch">That did not match. Feel again.</string>
     <string name="vibration_test_no_hardware">This phone does not have a vibrator.</string>
+    <string name="vibration_test_mismatch_summary">The number of buzzes you chose did not match.</string>
+    <string name="vibration_test_nothing_summary">You reported feeling nothing from the vibrator.</string>
+    <string name="vibration_test_no_answer_summary">No answer was chosen before time ran out.</string>
 
     <!-- Microphone Test -->
     <string name="mic_test_prompt">Say hello loudly for 3 seconds</string>
@@ -163,15 +177,19 @@
     <string name="mic_test_retry_prompt">Nothing clear was picked up yet. Speak louder and try again.</string>
     <string name="mic_test_listen_again">Listen again</string>
     <string name="mic_test_permission_skipped">Microphone permission was skipped earlier.</string>
+    <string name="mic_test_failed_summary">We could not pick up your voice.</string>
 
     <!-- Charging Test -->
     <string name="charging_test_waiting">Waiting for your charger…</string>
     <string name="charging_test_waiting_hint">Plug in your charging cable or place on a wireless charger.</string>
     <string name="charging_test_wiggle_message">Now gently move the cable. We are checking that charging does not cut out.</string>
-    <string name="charging_test_type_label">Charger type</string>
+    <string name="charging_test_connected_cable">Connected by cable</string>
+    <string name="charging_test_connected_wireless">Connected wirelessly</string>
     <string name="charging_test_speed_label">Estimated speed</string>
+    <string name="charging_test_speed_note">Speed depends on what you plug into. A computer or power bank often charges slowly, so slow can be normal. For the best result, use the charger that came with your phone.</string>
     <string name="charging_test_watching_seconds">Checking stability: %1$ds</string>
-    <string name="charging_test_loose_port">Loose port</string>
+    <string name="charging_test_no_charger_summary">We did not detect a charger being connected.</string>
+    <string name="charging_test_loose_port_summary">Charging kept cutting out when the cable was moved.</string>
 
     <!-- Camera and Torch Test -->
     <string name="camera_test_rear_title">Rear camera</string>
@@ -184,6 +202,11 @@
     <string name="camera_test_capturing_status">Looking at live picture (%1$ds)…</string>
     <string name="camera_test_torch_on_status">Torch is on (%1$ds)…</string>
     <string name="camera_test_permission_skipped">Camera access was skipped. Continuing to torch check…</string>
+    <string name="camera_test_rear_failed_summary">We could not get a clear picture from the rear camera.</string>
+    <string name="camera_test_front_failed_summary">We could not get a clear picture from the front camera.</string>
+    <string name="camera_test_torch_failed_summary">The torch did not turn on.</string>
+    <string name="camera_test_stopped_summary">The camera stopped showing a picture.</string>
+    <string name="camera_test_preparing_next">Switching to next part…</string>
 
     <!-- Almost Done Screen -->
     <string name="almost_done_heading">Almost done</string>

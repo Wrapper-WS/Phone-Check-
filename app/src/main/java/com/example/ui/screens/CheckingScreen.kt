@@ -62,19 +62,6 @@ import com.example.ui.theme.TealPrimary
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.foundation.Canvas
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
-import com.example.ui.theme.GaugeAmber
-import com.example.ui.theme.GaugeRed
-import com.example.ui.theme.GaugeTeal
-import com.example.ui.theme.TrackNavy
-
 @Composable
 fun CheckingScreen(
     uiState: PhoneCheckUiState,
@@ -90,25 +77,6 @@ fun CheckingScreen(
         ),
         label = "gauge_sweep_progress",
     )
-    val orbitalRotation by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2400, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "orbital_rotation",
-    )
-    val glowPulse by infiniteTransition.animateFloat(
-        initialValue = 0.25f,
-        targetValue = 0.85f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 900, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "glow_pulse",
-    )
-
     val isHoldingComplete = uiState.checkingPhase is CheckingPhase.HoldingComplete ||
         uiState.checkingPhase is CheckingPhase.Finished
 
@@ -119,8 +87,6 @@ fun CheckingScreen(
     )
 
     val displayedProgress = if (isHoldingComplete) settledProgress else sweepingProgress
-    val isHeavySpeedStage = !isHoldingComplete &&
-        (uiState.stages[CheckStage.SPEED] == StageStatus.IN_PROGRESS)
 
     PhoneCheckScaffold(modifier = modifier) { innerPadding ->
         BoxWithConstraints(
@@ -172,85 +138,17 @@ fun CheckingScreen(
 
                         Spacer(modifier = Modifier.height(32.dp))
 
-                        Box(
-                            contentAlignment = Alignment.Center,
+                        HalfCircleGauge(
+                            progress = displayedProgress,
+                            modifier = Modifier.testTag("checking_gauge"),
                         ) {
-                            if (isHeavySpeedStage || !isHoldingComplete) {
-                                Canvas(
-                                    modifier = Modifier.size(216.dp),
-                                ) {
-                                    val center = Offset(size.width / 2f, size.height * 0.62f)
-                                    val maxR = size.minDimension * 0.44f
-
-                                    drawCircle(
-                                        brush = Brush.radialGradient(
-                                            colors = listOf(
-                                                GaugeTeal.copy(alpha = 0.16f * glowPulse),
-                                                GaugeAmber.copy(alpha = 0.05f * glowPulse),
-                                                Color.Transparent,
-                                            ),
-                                            center = center,
-                                            radius = maxR * 1.15f,
-                                        ),
-                                        radius = maxR * 1.15f,
-                                        center = center,
-                                    )
-
-                                    rotate(degrees = orbitalRotation, pivot = center) {
-                                        drawArc(
-                                            brush = Brush.sweepGradient(
-                                                colors = listOf(
-                                                    Color.Transparent,
-                                                    GaugeTeal.copy(alpha = 0.55f),
-                                                    GaugeAmber.copy(alpha = 0.35f),
-                                                    Color.Transparent,
-                                                ),
-                                                center = center,
-                                            ),
-                                            startAngle = 0f,
-                                            sweepAngle = 220f,
-                                            useCenter = false,
-                                            topLeft = Offset(center.x - maxR * 0.62f, center.y - maxR * 0.62f),
-                                            size = androidx.compose.ui.geometry.Size(maxR * 1.24f, maxR * 1.24f),
-                                            style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round),
-                                        )
-                                    }
-
-                                    rotate(degrees = -orbitalRotation * 1.35f, pivot = center) {
-                                        drawArc(
-                                            color = TrackNavy.copy(alpha = 0.85f),
-                                            startAngle = 20f,
-                                            sweepAngle = 140f,
-                                            useCenter = false,
-                                            topLeft = Offset(center.x - maxR * 0.46f, center.y - maxR * 0.46f),
-                                            size = androidx.compose.ui.geometry.Size(maxR * 0.92f, maxR * 0.92f),
-                                            style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round),
-                                        )
-                                        drawArc(
-                                            color = GaugeRed.copy(alpha = 0.35f * glowPulse),
-                                            startAngle = 200f,
-                                            sweepAngle = 90f,
-                                            useCenter = false,
-                                            topLeft = Offset(center.x - maxR * 0.46f, center.y - maxR * 0.46f),
-                                            size = androidx.compose.ui.geometry.Size(maxR * 0.92f, maxR * 0.92f),
-                                            style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round),
-                                        )
-                                    }
-                                }
-                            }
-
-                            HalfCircleGauge(
-                                progress = displayedProgress,
-                                modifier = Modifier.testTag("checking_gauge"),
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.checking_gauge_label),
-                                    fontFamily = SpaceGroteskFontFamily,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 24.sp,
-                                    color = TextPrimary,
-                                )
-                            }
+                            Text(
+                                text = stringResource(R.string.checking_gauge_label),
+                                fontFamily = SpaceGroteskFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 24.sp,
+                                color = TextPrimary,
+                            )
                         }
 
                         Spacer(modifier = Modifier.height(24.dp))

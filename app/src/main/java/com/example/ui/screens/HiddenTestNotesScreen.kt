@@ -274,7 +274,7 @@ private fun formatRawReadingsReport(
         appendLine("Touch screen: ${p.touchScreen.label}")
         appendLine("Power button: ${p.powerButton.label}")
         appendLine("Charging: ${p.charging.label}")
-        readings.chargerTypeLabel?.let { appendLine("Charger type: $it") }
+        readings.chargerTypeLabel?.let { appendLine("Connection: $it") }
         readings.chargingSpeedLabel?.let { appendLine("Charging speed: $it") }
         appendLine("Loose port detected: ${readings.loosePortDetected}")
         appendLine("Microphone: ${p.microphone.label}")
@@ -288,5 +288,17 @@ private fun formatRawReadingsReport(
         appendLine("Torch: ${p.torch.label}")
         appendLine("Vibration: ${p.vibration.label}")
         appendLine("Parts score: ${result?.partsOutcome?.score ?: "Not checked"}")
+        appendLine()
+
+        appendLine("SOUND & VIBRATION ATTEMPTS")
+        if (readings.manualAttemptLogs.isEmpty()) {
+            appendLine("None recorded")
+        } else {
+            readings.manualAttemptLogs.forEachIndexed { idx, log ->
+                val chosenStr = log.chosenCount?.toString() ?: "nothing"
+                val outcomeStr = if (log.chosenCount == log.playedCount) "Matched" else "Did not match"
+                appendLine("${idx + 1}. ${log.testName}: played ${log.playedCount}, chose $chosenStr ($outcomeStr)")
+            }
+        }
     }
 }

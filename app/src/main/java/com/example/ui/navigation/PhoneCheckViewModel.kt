@@ -14,6 +14,7 @@ import com.example.diagnostic.UsageStatsHelper
 import com.example.model.CheckRoute
 import com.example.model.CheckStage
 import com.example.model.HardwarePartsReport
+import com.example.model.ManualTestAttemptLog
 import com.example.model.PartCheckStatus
 import com.example.model.PermissionGrants
 import com.example.model.PhoneCheckResult
@@ -48,6 +49,7 @@ data class PhoneCheckUiState(
     val chargerTypeLabel: String? = null,
     val chargingSpeedLabel: String? = null,
     val loosePortDetected: Boolean = false,
+    val manualAttemptLogs: List<ManualTestAttemptLog> = emptyList(),
     val currentQuestionIndex: Int = 0,
     val checkingPhase: CheckingPhase = CheckingPhase.Running,
     val stages: Map<CheckStage, StageStatus> = initialStages(),
@@ -122,6 +124,7 @@ class PhoneCheckViewModel(application: Application) : AndroidViewModel(applicati
                 chargerTypeLabel = null,
                 chargingSpeedLabel = null,
                 loosePortDetected = false,
+                manualAttemptLogs = emptyList(),
                 permissionGrants = state.permissionGrants.copy(
                     microphoneGranted = micGranted,
                     cameraGranted = cameraGranted,
@@ -248,6 +251,12 @@ class PhoneCheckViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    fun recordManualAttempt(log: ManualTestAttemptLog) {
+        _uiState.update { state ->
+            state.copy(manualAttemptLogs = state.manualAttemptLogs + log)
+        }
+    }
+
     fun recordSpeakerResult(status: PartCheckStatus) {
         _uiState.update { state ->
             state.copy(partsReport = state.partsReport.copy(speaker = status))
@@ -359,6 +368,13 @@ class PhoneCheckViewModel(application: Application) : AndroidViewModel(applicati
                 allowUsageStats = allowUsageStats,
                 permissionGrants = snapshot.permissionGrants,
                 questionAnswers = snapshot.questionAnswers,
+                partsReport = snapshot.partsReport,
+                rearCameraStatus = snapshot.rearCameraStatus,
+                frontCameraStatus = snapshot.frontCameraStatus,
+                chargerTypeLabel = snapshot.chargerTypeLabel,
+                chargingSpeedLabel = snapshot.chargingSpeedLabel,
+                loosePortDetected = snapshot.loosePortDetected,
+                manualAttemptLogs = snapshot.manualAttemptLogs,
                 onStageUpdate = { update ->
                     _uiState.update { current ->
                         current.copy(stages = update.stages)

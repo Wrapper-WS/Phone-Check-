@@ -157,7 +157,7 @@ fun WhyScreen(
 
     val partRows = remember(result) {
         if (result.route == CheckRoute.FULL) {
-            buildFullCheckPartRows(result.rawReadings.partsReport)
+            buildFullCheckPartRows(result.rawReadings)
         } else {
             emptyList()
         }
@@ -468,27 +468,37 @@ private fun PartsBreakdownList(
                 PartCheckStatus.FAILED -> GaugeRed
                 PartCheckStatus.NOT_CHECKED -> TextMuted
             }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = row.name,
-                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
-                    color = TextPrimary,
-                    modifier = Modifier.weight(1f),
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = row.status.label,
-                    style = MaterialTheme.typography.bodyMedium.copy(
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
-                    ),
-                    color = statusColor,
-                    textAlign = TextAlign.End,
-                )
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = row.name,
+                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
+                        color = TextPrimary,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = row.status.label,
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
+                        ),
+                        color = statusColor,
+                        textAlign = TextAlign.End,
+                    )
+                }
+                if (row.status == PartCheckStatus.FAILED && !row.detail.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = row.detail,
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
+                        color = GaugeRed.copy(alpha = 0.9f),
+                    )
+                }
             }
         }
     }

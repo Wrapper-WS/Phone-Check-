@@ -35,7 +35,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -85,8 +84,7 @@ enum class ManualTestPhase {
     INTRO,
     RUNNING,
     PASSED,
-    FAILED_RESULT,
-    TIMED_OUT,
+    ENDED_WITHOUT_PASS,
 }
 
 enum class ManualTestFinishAction {
@@ -123,7 +121,7 @@ fun ManualTestRunner(
 
     var phase by remember(testId) { mutableStateOf(ManualTestPhase.INTRO) }
     var attemptId by remember(testId) { mutableIntStateOf(0) }
-    var failDisplayLabel by remember(testId) { mutableStateOf<String?>(null) }
+    var endSummary by remember(testId) { mutableStateOf<String?>(null) }
     val totalMs = remember(testId) { testId.durationSeconds * 1000L }
     var remainingMs by remember(testId, attemptId) { mutableLongStateOf(totalMs) }
 
@@ -145,7 +143,7 @@ fun ManualTestRunner(
 
     // Immersive system bars for full-screen tests like Screen touch grid
     val shouldBeImmersive = immersiveWhenRunning &&
-        (phase == ManualTestPhase.RUNNING || (immersiveOverlayOnTimeout && phase == ManualTestPhase.TIMED_OUT))
+        (phase == ManualTestPhase.RUNNING || (immersiveOverlayOnTimeout && phase == ManualTestPhase.ENDED_WITHOUT_PASS))
 
     DisposableEffect(activity, view, shouldBeImmersive) {
         val window = activity?.window
@@ -194,21 +192,19 @@ fun ManualTestRunner(
                 val left = (remainingMs - delta).coerceAtLeast(0L)
                 remainingMs = left
                 if (left <= 0L) {
-                    phase = ManualTestPhase.TIMED_OUT
+                    endSummary = null
+                    phase = ManualTestPhase.ENDED_WITHOUT_PASS
                     break
                 }
             }
         }
     }
 
-    // Green tick or red failure hold for 1 second, then advance
+    // Green tick hold for 1 second, then advance
     LaunchedEffect(phase) {
         if (phase == ManualTestPhase.PASSED) {
             delay(1000L)
             onFinished(ManualTestFinishAction.PASSED)
-        } else if (phase == ManualTestPhase.FAILED_RESULT) {
-            delay(1000L)
-            onFinished(ManualTestFinishAction.FAILED)
         }
     }
 
@@ -231,10 +227,10 @@ fun ManualTestRunner(
                 phase = ManualTestPhase.PASSED
             }
         },
-        onFail = { label ->
+        onFail = { summary ->
             if (phase == ManualTestPhase.RUNNING) {
-                failDisplayLabel = label
-                phase = ManualTestPhase.FAILED_RESULT
+                endSummary = summary
+                phase = ManualTestPhase.ENDED_WITHOUT_PASS
             }
         },
     )
@@ -315,6 +311,7 @@ fun ManualTestRunner(
                             PrimaryTealButton(
                                 text = stringResource(R.string.manual_test_start_cta),
                                 onClick = {
+                                    endSummary = null
                                     remainingMs = totalMs
                                     attemptId += 1
                                     phase = ManualTestPhase.RUNNING
@@ -423,107 +420,36 @@ fun ManualTestRunner(
             }
         }
 
-        ManualTestPhase.FAILED_RESULT -> {
-            PhoneCheckScaffold { innerPadding ->
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding)
-                        .padding(24.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    AnimatedVisibility(
-                        visible = true,
-                        enter = fadeIn() + scaleIn(
-                            initialScale = 0.8f,
-                            animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-                        ),
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.testTag("manual_test_failed_view"),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(84.dp)
-                                    .background(color = GaugeRed, shape = CircleShape),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = failDisplayLabel ?: "Not working",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(44.dp),
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(20.dp))
-                            Text(
-                                text = testId.title,
-                                style = MaterialTheme.typography.headlineMedium,
-                                color = TextPrimary,
-                                textAlign = TextAlign.Center,
-                            )
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = failDisplayLabel ?: "Not working",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = GaugeRed,
-                                textAlign = TextAlign.Center,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        ManualTestPhase.TIMED_OUT -> {
+        ManualTestPhase.ENDED_WITHOUT_PASS -> {
+            val resolvedSummary = endSummary ?: timeoutSummary
             if (immersiveWhenRunning && immersiveOverlayOnTimeout) {
-                Box(modifier = Modifier.fillMaxSize()) {
+                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                    val maxCardHeight = maxHeight * 0.40f
                     runningContent(runState)
                     Box(
                         modifier = Modifier
-                            .fillMaxSize()
-                            .background(BgMidnight.copy(alpha = 0.68f))
-                            .padding(horizontal = 24.dp, vertical = 28.dp),
-                        contentAlignment = Alignment.Center,
+                            .align(Alignment.BottomCenter)
+                            .widthIn(max = 520.dp)
+                            .fillMaxWidth()
+                            .heightIn(max = maxCardHeight)
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
                     ) {
-                        Column(
-                            modifier = Modifier
-                                .widthIn(max = 520.dp)
-                                .fillMaxWidth(),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            Text(
-                                text = progressStepText,
-                                style = MaterialTheme.typography.bodyMedium.copy(
-                                    fontWeight = FontWeight.Medium,
-                                    color = TextPrimary,
-                                ),
-                                modifier = Modifier
-                                    .background(
-                                        color = CardSurface.copy(alpha = 0.92f),
-                                        shape = RoundedCornerShape(percent = 50),
-                                    )
-                                    .border(1.dp, BorderSlate, RoundedCornerShape(percent = 50))
-                                    .padding(horizontal = 14.dp, vertical = 6.dp)
-                                    .testTag("manual_test_progress"),
-                            )
-                            Spacer(modifier = Modifier.height(14.dp))
-                            TimeoutActionCard(
-                                summary = timeoutSummary,
-                                onTryAgain = {
-                                    remainingMs = totalMs
-                                    attemptId += 1
-                                    phase = ManualTestPhase.RUNNING
-                                },
-                                onContinueAnyway = {
-                                    onFinished(ManualTestFinishAction.CONTINUE_ANYWAY)
-                                },
-                                onSkip = {
-                                    onFinished(ManualTestFinishAction.SKIP)
-                                },
-                            )
-                        }
+                        ResultActionCard(
+                            summary = resolvedSummary,
+                            compactBottom = true,
+                            onContinue = {
+                                onFinished(ManualTestFinishAction.CONTINUE_ANYWAY)
+                            },
+                            onTryAgain = {
+                                endSummary = null
+                                remainingMs = totalMs
+                                attemptId += 1
+                                phase = ManualTestPhase.RUNNING
+                            },
+                            onSkip = {
+                                onFinished(ManualTestFinishAction.SKIP)
+                            },
+                        )
                     }
                 }
             } else {
@@ -560,15 +486,17 @@ fun ManualTestRunner(
                                         modifier = Modifier.testTag("manual_test_progress"),
                                     )
                                     Spacer(modifier = Modifier.height(24.dp))
-                                    TimeoutActionCard(
-                                        summary = timeoutSummary,
+                                    ResultActionCard(
+                                        summary = resolvedSummary,
+                                        compactBottom = false,
+                                        onContinue = {
+                                            onFinished(ManualTestFinishAction.CONTINUE_ANYWAY)
+                                        },
                                         onTryAgain = {
+                                            endSummary = null
                                             remainingMs = totalMs
                                             attemptId += 1
                                             phase = ManualTestPhase.RUNNING
-                                        },
-                                        onContinueAnyway = {
-                                            onFinished(ManualTestFinishAction.CONTINUE_ANYWAY)
                                         },
                                         onSkip = {
                                             onFinished(ManualTestFinishAction.SKIP)
@@ -651,72 +579,125 @@ fun ManualTestTopTimerBar(
 }
 
 @Composable
-private fun TimeoutActionCard(
+private fun ResultActionCard(
     summary: String?,
+    compactBottom: Boolean,
+    onContinue: () -> Unit,
     onTryAgain: () -> Unit,
-    onContinueAnyway: () -> Unit,
     onSkip: () -> Unit,
 ) {
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .testTag("manual_test_timeout_card"),
+            .testTag("manual_test_result_card"),
         shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = CardSurface),
+        colors = CardDefaults.cardColors(
+            containerColor = if (compactBottom) CardSurface.copy(alpha = 0.96f) else CardSurface,
+        ),
         border = BorderStroke(1.dp, BorderSlate),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(22.dp),
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = if (compactBottom) 18.dp else 22.dp, vertical = if (compactBottom) 16.dp else 22.dp),
         ) {
             Text(
-                text = stringResource(R.string.manual_test_timeout_heading),
-                style = MaterialTheme.typography.headlineMedium,
+                text = stringResource(R.string.manual_test_result_heading),
+                style = if (compactBottom) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
                 color = TextPrimary,
+                modifier = Modifier.testTag("manual_test_result_heading"),
             )
 
             if (!summary.isNullOrBlank()) {
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(if (compactBottom) 6.dp else 10.dp))
                 Text(
                     text = summary,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = TextMuted,
+                    color = TextPrimary,
+                    modifier = Modifier.testTag("manual_test_result_summary"),
                 )
             }
 
-            Spacer(modifier = Modifier.height(22.dp))
-
-            PrimaryTealButton(
-                text = stringResource(R.string.manual_test_try_again_cta),
-                onClick = onTryAgain,
-                testTag = "manual_test_try_again_button",
+            Spacer(modifier = Modifier.height(if (compactBottom) 4.dp else 8.dp))
+            Text(
+                text = stringResource(R.string.manual_test_retry_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = TextMuted,
             )
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(if (compactBottom) 14.dp else 22.dp))
 
-            SecondaryOutlineButton(
-                text = stringResource(R.string.manual_test_continue_anyway_cta),
-                onClick = onContinueAnyway,
-                testTag = "manual_test_continue_anyway_button",
-            )
+            if (compactBottom) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    PrimaryTealButton(
+                        text = stringResource(R.string.manual_test_continue_cta),
+                        onClick = onContinue,
+                        modifier = Modifier.weight(1f),
+                        testTag = "manual_test_continue_button",
+                    )
+                    SecondaryOutlineButton(
+                        text = stringResource(R.string.manual_test_try_again_cta),
+                        onClick = onTryAgain,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 56.dp),
+                        testTag = "manual_test_try_again_button",
+                    )
+                }
 
-            Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(4.dp))
 
-            TextButton(
-                onClick = onSkip,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .testTag("manual_test_skip_button"),
-            ) {
-                Text(
-                    text = stringResource(R.string.manual_test_skip_cta),
-                    style = MaterialTheme.typography.bodyMedium.copy(
-                        fontWeight = FontWeight.Medium,
-                        color = TextMuted,
-                    ),
+                TextButton(
+                    onClick = onSkip,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("manual_test_skip_button"),
+                ) {
+                    Text(
+                        text = stringResource(R.string.manual_test_skip_cta),
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontWeight = FontWeight.Medium,
+                            color = TextMuted,
+                        ),
+                    )
+                }
+            } else {
+                PrimaryTealButton(
+                    text = stringResource(R.string.manual_test_continue_cta),
+                    onClick = onContinue,
+                    testTag = "manual_test_continue_button",
                 )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                SecondaryOutlineButton(
+                    text = stringResource(R.string.manual_test_try_again_cta),
+                    onClick = onTryAgain,
+                    testTag = "manual_test_try_again_button",
+                )
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                TextButton(
+                    onClick = onSkip,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("manual_test_skip_button"),
+                ) {
+                    Text(
+                        text = stringResource(R.string.manual_test_skip_cta),
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontWeight = FontWeight.Medium,
+                            color = TextMuted,
+                        ),
+                    )
+                }
             }
         }
     }

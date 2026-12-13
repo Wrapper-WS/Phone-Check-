@@ -183,6 +183,7 @@ fun MicrophoneTestScreen(
         testId = ManualTestId.MICROPHONE,
         immersiveWhenRunning = false,
         pauseTimer = !hasMicPermission,
+        timeoutSummary = stringResource(R.string.mic_test_failed_summary),
         onPhaseChanged = { phase ->
             currentPhase = phase
             if (phase != ManualTestPhase.RUNNING) {

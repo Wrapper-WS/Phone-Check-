@@ -143,10 +143,16 @@ fun ChargingTestScreen(
         }
     }
 
+    val noChargerSummary = stringResource(R.string.charging_test_no_charger_summary)
+    val loosePortSummary = stringResource(R.string.charging_test_loose_port_summary)
+    val connectedCableLabel = stringResource(R.string.charging_test_connected_cable)
+    val connectedWirelessLabel = stringResource(R.string.charging_test_connected_wireless)
+
     ManualTestRunner(
         testId = ManualTestId.CHARGING,
         immersiveWhenRunning = false,
         pauseTimer = isWatchingConnected,
+        timeoutSummary = noChargerSummary,
         onPhaseChanged = { phase ->
             currentPhase = phase
             if (phase != ManualTestPhase.RUNNING) {
@@ -172,7 +178,6 @@ fun ChargingTestScreen(
             )
         },
     ) { runState ->
-        val loosePortLabel = stringResource(R.string.charging_test_loose_port)
 
         LaunchedEffect(runState.attemptId) {
             activeAttemptId = runState.attemptId
@@ -197,7 +202,11 @@ fun ChargingTestScreen(
 
                 if (!isWatchingConnected) {
                     if (plugged != 0) {
-                        chargerTypeLabel = mapChargerTypeLabel(plugged)
+                        chargerTypeLabel = mapConnectionLabel(
+                            plugged = plugged,
+                            cableLabel = connectedCableLabel,
+                            wirelessLabel = connectedWirelessLabel,
+                        )
                         ScoringCalculator.normalizeChargingMilliamps(rawCurrent)?.let { ma ->
                             currentSamples.add(ma)
                             chargingSpeedLabel = ScoringCalculator.classifyChargingSpeed(medianInt(currentSamples))
@@ -215,10 +224,14 @@ fun ChargingTestScreen(
                     if (plugged == 0) {
                         sawDropDuringWatch = true
                     } else {
-                        chargerTypeLabel = mapChargerTypeLabel(plugged)
+                        chargerTypeLabel = mapConnectionLabel(
+                            plugged = plugged,
+                            cableLabel = connectedCableLabel,
+                            wirelessLabel = connectedWirelessLabel,
+                        )
                         if (sawDropDuringWatch) {
                             loosePortDetected = true
-                            runState.onFail(loosePortLabel)
+                            runState.onFail(loosePortSummary)
                             break
                         }
                         ScoringCalculator.normalizeChargingMilliamps(rawCurrent)?.let { ma ->
@@ -339,16 +352,23 @@ fun ChargingTestScreen(
                             }
                         }
 
-                        ChargingInfoRow(
-                            label = stringResource(R.string.charging_test_type_label),
-                            value = chargerTypeLabel ?: "Wall charger",
-                            testTag = "charging_type_value",
+                        Text(
+                            text = chargerTypeLabel ?: connectedCableLabel,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = TextPrimary,
+                            modifier = Modifier.testTag("charging_connection_value"),
                         )
 
                         ChargingInfoRow(
                             label = stringResource(R.string.charging_test_speed_label),
                             value = chargingSpeedLabel,
                             testTag = "charging_speed_value",
+                        )
+
+                        Text(
+                            text = stringResource(R.string.charging_test_speed_note),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextMuted,
                         )
 
                         Text(
@@ -388,11 +408,14 @@ private fun ChargingInfoRow(
     }
 }
 
-private fun mapChargerTypeLabel(plugged: Int): String = when {
-    (plugged and BatteryManager.BATTERY_PLUGGED_WIRELESS) != 0 -> "Wireless charger"
-    (plugged and BatteryManager.BATTERY_PLUGGED_USB) != 0 -> "Computer"
-    (plugged and BatteryManager.BATTERY_PLUGGED_AC) != 0 -> "Wall charger"
-    else -> "Wall charger"
+private fun mapConnectionLabel(
+    plugged: Int,
+    cableLabel: String,
+    wirelessLabel: String,
+): String = if ((plugged and BatteryManager.BATTERY_PLUGGED_WIRELESS) != 0) {
+    wirelessLabel
+} else {
+    cableLabel
 }
 
 private fun medianInt(values: List<Int>): Int? {

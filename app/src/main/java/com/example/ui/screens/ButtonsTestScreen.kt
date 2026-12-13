@@ -133,13 +133,24 @@ fun ButtonsTestScreen(
         }
     }
 
-    val timeoutSummary = buildList {
+    val didNotRespond = buildList {
         if (!volumeUpPressed) add(stringResource(R.string.buttons_test_volume_up))
         if (!volumeDownPressed) add(stringResource(R.string.buttons_test_volume_down))
         if (!powerCycleCompleted) add(stringResource(R.string.buttons_test_power))
-    }.takeIf { it.isNotEmpty() }?.let { missing ->
-        "Not finished: ${missing.joinToString(", ")}"
     }
+    val workedButtons = buildList {
+        if (volumeUpPressed) add(stringResource(R.string.buttons_test_volume_up))
+        if (volumeDownPressed) add(stringResource(R.string.buttons_test_volume_down))
+        if (powerCycleCompleted) add(stringResource(R.string.buttons_test_power))
+    }
+    val timeoutSummary = buildList {
+        if (didNotRespond.isNotEmpty()) {
+            add("These did not respond: ${didNotRespond.joinToString(", ")}.")
+        }
+        if (workedButtons.isNotEmpty()) {
+            add("These worked: ${workedButtons.joinToString(", ")}.")
+        }
+    }.takeIf { it.isNotEmpty() }?.joinToString("\n")
 
     ManualTestRunner(
         testId = ManualTestId.BUTTONS,
@@ -162,9 +173,9 @@ fun ButtonsTestScreen(
                     powerButton = if (powerCycleCompleted) PartCheckStatus.PASSED else PartCheckStatus.FAILED,
                 )
                 ManualTestFinishAction.SKIP -> ButtonsTestOutcome(
-                    volumeUp = if (volumeUpPressed) PartCheckStatus.PASSED else PartCheckStatus.NOT_CHECKED,
-                    volumeDown = if (volumeDownPressed) PartCheckStatus.PASSED else PartCheckStatus.NOT_CHECKED,
-                    powerButton = if (powerCycleCompleted) PartCheckStatus.PASSED else PartCheckStatus.NOT_CHECKED,
+                    volumeUp = PartCheckStatus.NOT_CHECKED,
+                    volumeDown = PartCheckStatus.NOT_CHECKED,
+                    powerButton = PartCheckStatus.NOT_CHECKED,
                 )
             }
             onResult(outcome)

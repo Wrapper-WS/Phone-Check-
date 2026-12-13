@@ -1,23 +1,22 @@
 package com.example.ui.screens
 
 import android.Manifest
-import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
-import android.graphics.ImageFormat
-import android.graphics.Matrix
-import android.graphics.SurfaceTexture
-import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
-import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
-import android.hardware.camera2.CaptureRequest
-import android.media.ImageReader
-import android.os.Handler
-import android.os.HandlerThread
+import android.os.SystemClock
 import android.util.Size
-import android.view.Surface
-import android.view.TextureView
+import android.view.ViewGroup
+import androidx.camera.core.Camera
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.CameraState
+import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.view.PreviewView
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -43,7 +42,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,6 +60,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.Observer
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
 import com.example.model.ManualTestId
@@ -75,8 +77,11 @@ import com.example.ui.theme.TealPrimary
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import kotlinx.coroutines.delay
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 data class CameraTorchTestOutcome(
     val rearCamera: PartCheckStatus,
@@ -94,18 +99,25 @@ data class CameraTorchTestOutcome(
 private enum class CameraTorchSubStep {
     REAR_LIVE,
     REAR_ASK,
+    SWITCHING_TO_FRONT,
     FRONT_LIVE,
     FRONT_ASK,
+    PREPARING_TORCH,
     TORCH_ON,
     TORCH_ASK,
     COMPLETE,
 }
 
 private data class DeviceCameraCapabilities(
-    val rearCameraId: String?,
-    val frontCameraId: String?,
+    val hasRearCamera: Boolean,
+    val hasFrontCamera: Boolean,
     val torchCameraId: String?,
 )
+
+private const val LIVE_PREVIEW_SECONDS = 6
+private const val STARTUP_FRAME_TIMEOUT_MS = 4000L
+private const val STREAM_STALL_TIMEOUT_MS = 3000L
+private const val CAMERA_CLOSE_COOLDOWN_MS = 500L
 
 @Composable
 fun CameraTorchTestScreen(
@@ -125,6 +137,14 @@ fun CameraTorchTestScreen(
         ) == PackageManager.PERMISSION_GRANTED
     }
 
+    // Create PreviewView once for the whole screen using lightweight COMPATIBLE (TextureView) mode.
+    val previewView = remember(context) {
+        PreviewView(context).apply {
+            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+            scaleType = PreviewView.ScaleType.FILL_CENTER
+        }
+    }
+
     var currentPhase by remember { mutableStateOf(ManualTestPhase.INTRO) }
     var activeAttemptId by remember { mutableIntStateOf(0) }
     var subStep by remember(activeAttemptId) {
@@ -138,29 +158,21 @@ fun CameraTorchTestScreen(
     var rearStatus by remember(activeAttemptId) { mutableStateOf(PartCheckStatus.NOT_CHECKED) }
     var frontStatus by remember(activeAttemptId) { mutableStateOf(PartCheckStatus.NOT_CHECKED) }
     var torchStatus by remember(activeAttemptId) { mutableStateOf(PartCheckStatus.NOT_CHECKED) }
-    var subCountdownSec by remember(activeAttemptId) { mutableIntStateOf(6) }
+    var torchCountdownSec by remember(activeAttemptId) { mutableIntStateOf(3) }
     var hasEmittedResult by remember { mutableStateOf(false) }
 
-    val activeTorchIdRef = remember { arrayOfNulls<String>(1) }
-    val cameraDeviceRef = remember { arrayOfNulls<CameraDevice>(1) }
-    val captureSessionRef = remember { arrayOfNulls<CameraCaptureSession>(1) }
-    val imageReaderRef = remember { arrayOfNulls<ImageReader>(1) }
-    val handlerThreadRef = remember { arrayOfNulls<HandlerThread>(1) }
+    val activeTorchIdRef = remember { AtomicReference<String?>(null) }
+    val cameraProviderRef = remember { AtomicReference<ProcessCameraProvider?>(null) }
+    val analysisExecutorRef = remember { AtomicReference<ExecutorService?>(null) }
+    val backgroundInterruptedRef = remember(activeAttemptId) { AtomicBoolean(false) }
 
     fun releaseCameraHardware() {
-        runCatching { captureSessionRef[0]?.close() }
-        captureSessionRef[0] = null
-        runCatching { cameraDeviceRef[0]?.close() }
-        cameraDeviceRef[0] = null
-        runCatching { imageReaderRef[0]?.close() }
-        imageReaderRef[0] = null
-        runCatching { handlerThreadRef[0]?.quitSafely() }
-        handlerThreadRef[0] = null
+        runCatching { cameraProviderRef.get()?.unbindAll() }
+        runCatching { analysisExecutorRef.getAndSet(null)?.shutdownNow() }
     }
 
     fun releaseTorchHardware() {
-        val id = activeTorchIdRef[0]
-        activeTorchIdRef[0] = null
+        val id = activeTorchIdRef.getAndSet(null)
         if (id != null && cameraManager != null) {
             runCatching { cameraManager.setTorchMode(id, false) }
         }
@@ -174,6 +186,7 @@ fun CameraTorchTestScreen(
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) {
+                backgroundInterruptedRef.set(true)
                 releaseAllHardware()
             }
         }
@@ -185,24 +198,53 @@ fun CameraTorchTestScreen(
     }
 
     val isHardwareCaptureBusy = subStep == CameraTorchSubStep.REAR_LIVE ||
+        subStep == CameraTorchSubStep.SWITCHING_TO_FRONT ||
         subStep == CameraTorchSubStep.FRONT_LIVE ||
+        subStep == CameraTorchSubStep.PREPARING_TORCH ||
         subStep == CameraTorchSubStep.TORCH_ON
 
     fun nextAfterRear(): CameraTorchSubStep = when {
-        hasCameraPermission && capabilities.frontCameraId != null -> CameraTorchSubStep.FRONT_LIVE
-        capabilities.torchCameraId != null -> CameraTorchSubStep.TORCH_ON
+        hasCameraPermission && capabilities.hasFrontCamera -> CameraTorchSubStep.SWITCHING_TO_FRONT
+        capabilities.torchCameraId != null -> CameraTorchSubStep.PREPARING_TORCH
         else -> CameraTorchSubStep.COMPLETE
     }
 
     fun nextAfterFront(): CameraTorchSubStep = when {
-        capabilities.torchCameraId != null -> CameraTorchSubStep.TORCH_ON
+        capabilities.torchCameraId != null -> CameraTorchSubStep.PREPARING_TORCH
         else -> CameraTorchSubStep.COMPLETE
+    }
+
+    val rearFailedSummary = stringResource(R.string.camera_test_rear_failed_summary)
+    val frontFailedSummary = stringResource(R.string.camera_test_front_failed_summary)
+    val torchFailedSummary = stringResource(R.string.camera_test_torch_failed_summary)
+    val cameraStoppedSummary = stringResource(R.string.camera_test_stopped_summary)
+
+    fun buildFailureSummary(includeActiveSubStep: Boolean): String? {
+        val lines = buildList {
+            if (rearStatus == PartCheckStatus.FAILED ||
+                (includeActiveSubStep && (subStep == CameraTorchSubStep.REAR_LIVE || subStep == CameraTorchSubStep.REAR_ASK))
+            ) {
+                add(rearFailedSummary)
+            }
+            if (frontStatus == PartCheckStatus.FAILED ||
+                (includeActiveSubStep && (subStep == CameraTorchSubStep.FRONT_LIVE || subStep == CameraTorchSubStep.FRONT_ASK))
+            ) {
+                add(frontFailedSummary)
+            }
+            if (torchStatus == PartCheckStatus.FAILED ||
+                (includeActiveSubStep && (subStep == CameraTorchSubStep.TORCH_ON || subStep == CameraTorchSubStep.TORCH_ASK))
+            ) {
+                add(torchFailedSummary)
+            }
+        }
+        return lines.takeIf { it.isNotEmpty() }?.joinToString("\n")
     }
 
     ManualTestRunner(
         testId = ManualTestId.CAMERA_AND_TORCH,
         immersiveWhenRunning = false,
         pauseTimer = isHardwareCaptureBusy || subStep == CameraTorchSubStep.COMPLETE,
+        timeoutSummary = buildFailureSummary(includeActiveSubStep = true),
         onPhaseChanged = { phase ->
             currentPhase = phase
             if (phase != ManualTestPhase.RUNNING) {
@@ -222,17 +264,26 @@ fun CameraTorchTestScreen(
                     torch = torchStatus,
                 )
                 ManualTestFinishAction.CONTINUE_ANYWAY -> {
-                    val finalRear = if (subStep == CameraTorchSubStep.REAR_ASK && rearStatus == PartCheckStatus.NOT_CHECKED) {
+                    val finalRear = if (
+                        (subStep == CameraTorchSubStep.REAR_LIVE || subStep == CameraTorchSubStep.REAR_ASK) &&
+                        rearStatus == PartCheckStatus.NOT_CHECKED
+                    ) {
                         PartCheckStatus.FAILED
                     } else {
                         rearStatus
                     }
-                    val finalFront = if (subStep == CameraTorchSubStep.FRONT_ASK && frontStatus == PartCheckStatus.NOT_CHECKED) {
+                    val finalFront = if (
+                        (subStep == CameraTorchSubStep.FRONT_LIVE || subStep == CameraTorchSubStep.FRONT_ASK) &&
+                        frontStatus == PartCheckStatus.NOT_CHECKED
+                    ) {
                         PartCheckStatus.FAILED
                     } else {
                         frontStatus
                     }
-                    val finalTorch = if (subStep == CameraTorchSubStep.TORCH_ASK && torchStatus == PartCheckStatus.NOT_CHECKED) {
+                    val finalTorch = if (
+                        (subStep == CameraTorchSubStep.TORCH_ON || subStep == CameraTorchSubStep.TORCH_ASK) &&
+                        torchStatus == PartCheckStatus.NOT_CHECKED
+                    ) {
                         PartCheckStatus.FAILED
                     } else {
                         torchStatus
@@ -249,20 +300,23 @@ fun CameraTorchTestScreen(
         },
     ) { runState ->
         LaunchedEffect(runState.attemptId) {
+            releaseAllHardware()
             activeAttemptId = runState.attemptId
+            backgroundInterruptedRef.set(false)
             rearStatus = PartCheckStatus.NOT_CHECKED
             frontStatus = PartCheckStatus.NOT_CHECKED
             torchStatus = PartCheckStatus.NOT_CHECKED
+            torchCountdownSec = 3
             subStep = initialSubStep(capabilities, hasCameraPermission)
         }
 
         // Complete Test 8 once all sub-steps are resolved
-        LaunchedEffect(subStep, currentPhase) {
+        LaunchedEffect(subStep, currentPhase, activeAttemptId) {
             if (currentPhase == ManualTestPhase.RUNNING && subStep == CameraTorchSubStep.COMPLETE) {
                 releaseAllHardware()
                 val outcome = CameraTorchTestOutcome(rearStatus, frontStatus, torchStatus)
                 if (outcome.combinedCamera == PartCheckStatus.FAILED || outcome.torch == PartCheckStatus.FAILED) {
-                    runState.onFail(null)
+                    runState.onFail(buildFailureSummary(includeActiveSubStep = false))
                 } else if (outcome.combinedCamera == PartCheckStatus.PASSED || outcome.torch == PartCheckStatus.PASSED) {
                     runState.onPass()
                 } else if (!hasEmittedResult) {
@@ -272,11 +326,32 @@ fun CameraTorchTestScreen(
             }
         }
 
+        // Wait cleanly after unbinding rear camera before binding front camera
+        LaunchedEffect(subStep, currentPhase, activeAttemptId) {
+            if (currentPhase == ManualTestPhase.RUNNING && subStep == CameraTorchSubStep.SWITCHING_TO_FRONT) {
+                releaseAllHardware()
+                delay(CAMERA_CLOSE_COOLDOWN_MS)
+                if (currentPhase == ManualTestPhase.RUNNING && subStep == CameraTorchSubStep.SWITCHING_TO_FRONT) {
+                    subStep = CameraTorchSubStep.FRONT_LIVE
+                }
+            }
+        }
+
+        // Wait cleanly after unbinding cameras before turning on the torch
+        LaunchedEffect(subStep, currentPhase, activeAttemptId) {
+            if (currentPhase == ManualTestPhase.RUNNING && subStep == CameraTorchSubStep.PREPARING_TORCH) {
+                releaseAllHardware()
+                delay(CAMERA_CLOSE_COOLDOWN_MS)
+                if (currentPhase == ManualTestPhase.RUNNING && subStep == CameraTorchSubStep.PREPARING_TORCH) {
+                    subStep = CameraTorchSubStep.TORCH_ON
+                }
+            }
+        }
+
         // Handle 3-second Torch ON window strictly after all cameras are closed
         LaunchedEffect(subStep, currentPhase, activeAttemptId) {
             if (currentPhase == ManualTestPhase.RUNNING && subStep == CameraTorchSubStep.TORCH_ON) {
                 releaseCameraHardware()
-                delay(180L)
                 val torchId = capabilities.torchCameraId
                 if (torchId == null || cameraManager == null) {
                     torchStatus = PartCheckStatus.NOT_CHECKED
@@ -285,7 +360,7 @@ fun CameraTorchTestScreen(
                 }
 
                 val turnedOn = runCatching {
-                    activeTorchIdRef[0] = torchId
+                    activeTorchIdRef.set(torchId)
                     cameraManager.setTorchMode(torchId, true)
                     true
                 }.getOrDefault(false)
@@ -298,7 +373,13 @@ fun CameraTorchTestScreen(
                 }
 
                 for (sec in 3 downTo 1) {
-                    subCountdownSec = sec
+                    if (backgroundInterruptedRef.get()) {
+                        releaseTorchHardware()
+                        torchStatus = PartCheckStatus.FAILED
+                        runState.onFail(torchFailedSummary)
+                        return@LaunchedEffect
+                    }
+                    torchCountdownSec = sec
                     delay(1000L)
                 }
 
@@ -317,44 +398,59 @@ fun CameraTorchTestScreen(
                 CameraTorchSubStep.REAR_LIVE,
                 CameraTorchSubStep.FRONT_LIVE -> {
                     val isRear = subStep == CameraTorchSubStep.REAR_LIVE
-                    val targetCameraId = if (isRear) capabilities.rearCameraId else capabilities.frontCameraId
+                    val lensFacing = if (isRear) {
+                        CameraSelector.LENS_FACING_BACK
+                    } else {
+                        CameraSelector.LENS_FACING_FRONT
+                    }
                     val title = if (isRear) {
                         stringResource(R.string.camera_test_rear_title)
                     } else {
                         stringResource(R.string.camera_test_front_title)
                     }
 
-                    androidx.compose.runtime.key(subStep) {
+                    key(lensFacing, activeAttemptId) {
                         CameraLiveStepCard(
-                            cameraId = targetCameraId,
-                            isFront = !isRear,
+                            lensFacing = lensFacing,
+                            attemptId = activeAttemptId,
+                            previewView = previewView,
                             title = title,
-                            cameraManager = cameraManager,
-                            secondsLeft = subCountdownSec,
-                            onCountdownUpdate = { subCountdownSec = it },
-                            onRegisterResources = { device, session, reader, thread ->
-                                cameraDeviceRef[0] = device
-                                captureSessionRef[0] = session
-                                imageReaderRef[0] = reader
-                                handlerThreadRef[0] = thread
-                            },
-                            onReleaseResources = { releaseCameraHardware() },
-                            onFinishedCapture = { validFrames ->
-                                releaseCameraHardware()
-                                if (validFrames) {
-                                    subStep = if (isRear) CameraTorchSubStep.REAR_ASK else CameraTorchSubStep.FRONT_ASK
+                            cameraProviderRef = cameraProviderRef,
+                            analysisExecutorRef = analysisExecutorRef,
+                            backgroundInterruptedRef = backgroundInterruptedRef,
+                            onStalled = {
+                                releaseAllHardware()
+                                if (isRear) {
+                                    rearStatus = PartCheckStatus.FAILED
                                 } else {
-                                    if (isRear) {
-                                        rearStatus = PartCheckStatus.FAILED
-                                        subStep = nextAfterRear()
-                                    } else {
-                                        frontStatus = PartCheckStatus.FAILED
-                                        subStep = nextAfterFront()
-                                    }
+                                    frontStatus = PartCheckStatus.FAILED
+                                }
+                                runState.onFail(cameraStoppedSummary)
+                            },
+                            onCompleted = {
+                                releaseCameraHardware()
+                                subStep = if (isRear) {
+                                    CameraTorchSubStep.REAR_ASK
+                                } else {
+                                    CameraTorchSubStep.FRONT_ASK
                                 }
                             },
                         )
                     }
+                }
+
+                CameraTorchSubStep.SWITCHING_TO_FRONT -> {
+                    SwitchingPartCard(
+                        title = stringResource(R.string.camera_test_front_title),
+                        isCameraIcon = true,
+                    )
+                }
+
+                CameraTorchSubStep.PREPARING_TORCH -> {
+                    SwitchingPartCard(
+                        title = stringResource(R.string.camera_test_torch_title),
+                        isCameraIcon = false,
+                    )
                 }
 
                 CameraTorchSubStep.REAR_ASK -> {
@@ -363,10 +459,12 @@ fun CameraTorchTestScreen(
                         question = stringResource(R.string.camera_test_clear_question),
                         isCameraIcon = true,
                         onYes = {
+                            releaseAllHardware()
                             rearStatus = PartCheckStatus.PASSED
                             subStep = nextAfterRear()
                         },
                         onNo = {
+                            releaseAllHardware()
                             rearStatus = PartCheckStatus.FAILED
                             subStep = nextAfterRear()
                         },
@@ -379,10 +477,12 @@ fun CameraTorchTestScreen(
                         question = stringResource(R.string.camera_test_clear_question),
                         isCameraIcon = true,
                         onYes = {
+                            releaseAllHardware()
                             frontStatus = PartCheckStatus.PASSED
                             subStep = nextAfterFront()
                         },
                         onNo = {
+                            releaseAllHardware()
                             frontStatus = PartCheckStatus.FAILED
                             subStep = nextAfterFront()
                         },
@@ -424,7 +524,7 @@ fun CameraTorchTestScreen(
                                 )
                             }
                             Text(
-                                text = stringResource(R.string.camera_test_torch_on_status, subCountdownSec),
+                                text = stringResource(R.string.camera_test_torch_on_status, torchCountdownSec),
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = TealPrimary,
                             )
@@ -438,10 +538,12 @@ fun CameraTorchTestScreen(
                         question = stringResource(R.string.camera_test_torch_question),
                         isCameraIcon = false,
                         onYes = {
+                            releaseAllHardware()
                             torchStatus = PartCheckStatus.PASSED
                             subStep = CameraTorchSubStep.COMPLETE
                         },
                         onNo = {
+                            releaseAllHardware()
                             torchStatus = PartCheckStatus.FAILED
                             subStep = CameraTorchSubStep.COMPLETE
                         },
@@ -454,134 +556,207 @@ fun CameraTorchTestScreen(
     }
 }
 
-@SuppressLint("MissingPermission")
 @Composable
 private fun CameraLiveStepCard(
-    cameraId: String?,
-    isFront: Boolean,
+    lensFacing: Int,
+    attemptId: Int,
+    previewView: PreviewView,
     title: String,
-    cameraManager: CameraManager?,
-    secondsLeft: Int,
-    onCountdownUpdate: (Int) -> Unit,
-    onRegisterResources: (CameraDevice?, CameraCaptureSession?, ImageReader?, HandlerThread?) -> Unit,
-    onReleaseResources: () -> Unit,
-    onFinishedCapture: (Boolean) -> Unit,
+    cameraProviderRef: AtomicReference<ProcessCameraProvider?>,
+    analysisExecutorRef: AtomicReference<ExecutorService?>,
+    backgroundInterruptedRef: AtomicBoolean,
+    onStalled: () -> Unit,
+    onCompleted: () -> Unit,
 ) {
-    val sawRealFrame = remember(cameraId) { AtomicBoolean(false) }
-    val frameCount = remember(cameraId) { AtomicInteger(0) }
-    var hardwareError by remember(cameraId) { mutableStateOf(false) }
-    var textureAvailable by remember(cameraId) { mutableStateOf<SurfaceTexture?>(null) }
-    var viewSize by remember(cameraId) { mutableStateOf(Size(640, 480)) }
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val isFront = lensFacing == CameraSelector.LENS_FACING_FRONT
 
-    // Run 6-second countdown timer once live camera step starts
-    LaunchedEffect(cameraId, hardwareError) {
-        if (cameraId == null || cameraManager == null || hardwareError) {
-            onFinishedCapture(false)
-            return@LaunchedEffect
+    // Countdown state is read ONLY by CameraLiveCountdownLabel so ticks never recompose the PreviewView.
+    val secondsLeftState = remember(lensFacing, attemptId) { mutableIntStateOf(LIVE_PREVIEW_SECONDS) }
+
+    val frameCount = remember(lensFacing, attemptId) { AtomicLong(0L) }
+    val lastFrameAtMs = remember(lensFacing, attemptId) { AtomicLong(0L) }
+    val isStreaming = remember(lensFacing, attemptId) { AtomicBoolean(false) }
+    val hasImageAnalysisBound = remember(lensFacing, attemptId) { AtomicBoolean(true) }
+    val hardwareError = remember(lensFacing, attemptId) { AtomicBoolean(false) }
+    val bindFailed = remember(lensFacing, attemptId) { AtomicBoolean(false) }
+    val hasFinishedStep = remember(lensFacing, attemptId) { AtomicBoolean(false) }
+
+    // Bind CameraX once per active lens and attempt; unbind and shut down executor in onDispose.
+    DisposableEffect(lensFacing, attemptId) {
+        var disposed = false
+        var localAnalysis: ImageAnalysis? = null
+        var localProvider: ProcessCameraProvider? = null
+        var localCamera: Camera? = null
+
+        val executor = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "PhoneCheckCamWatch").apply { isDaemon = true }
         }
-        for (sec in 6 downTo 1) {
-            onCountdownUpdate(sec)
-            delay(1000L)
+        analysisExecutorRef.getAndSet(executor)?.shutdownNow()
+
+        val streamObserver = Observer<PreviewView.StreamState> { state ->
+            if (!disposed && state == PreviewView.StreamState.STREAMING) {
+                isStreaming.set(true)
+                lastFrameAtMs.compareAndSet(0L, SystemClock.elapsedRealtime())
+            }
         }
-        onFinishedCapture(sawRealFrame.get() && frameCount.get() >= 2)
-    }
-
-    // Open Camera2 device when SurfaceTexture is available
-    DisposableEffect(cameraId, textureAvailable) {
-        val st = textureAvailable
-        if (cameraId == null || cameraManager == null || st == null) {
-            return@DisposableEffect onDispose {}
+        val cameraStateObserver = Observer<CameraState> { state ->
+            if (!disposed && state.error != null) {
+                hardwareError.set(true)
+            }
         }
+        previewView.previewStreamState.observe(lifecycleOwner, streamObserver)
 
-        val thread = HandlerThread("CameraCheckThread").apply { start() }
-        val handler = Handler(thread.looper)
+        val providerFuture = ProcessCameraProvider.getInstance(context)
+        providerFuture.addListener(
+            {
+                if (disposed || lifecycleOwner.lifecycle.currentState == Lifecycle.State.DESTROYED) {
+                    runCatching { providerFuture.get().unbindAll() }
+                    runCatching { executor.shutdownNow() }
+                    return@addListener
+                }
 
-        val characteristics = runCatching { cameraManager.getCameraCharacteristics(cameraId) }.getOrNull()
-        val previewSize = choosePreviewSize(characteristics)
-        st.setDefaultBufferSize(previewSize.width, previewSize.height)
+                val provider = runCatching { providerFuture.get() }.getOrNull()
+                if (provider == null) {
+                    bindFailed.set(true)
+                    return@addListener
+                }
+                localProvider = provider
+                cameraProviderRef.set(provider)
 
-        val reader = ImageReader.newInstance(320, 240, ImageFormat.YUV_420_888, 2)
-        reader.setOnImageAvailableListener({ r ->
-            val img = runCatching { r.acquireLatestImage() }.getOrNull() ?: return@setOnImageAvailableListener
-            try {
-                val count = frameCount.incrementAndGet()
-                if (count >= 2 && !sawRealFrame.get()) {
-                    if (isFrameNonBlack(img)) {
-                        sawRealFrame.set(true)
+                val selector = CameraSelector.Builder()
+                    .requireLensFacing(lensFacing)
+                    .build()
+
+                val hasCamera = runCatching { provider.hasCamera(selector) }.getOrDefault(false)
+                if (!hasCamera) {
+                    bindFailed.set(true)
+                    return@addListener
+                }
+
+                val previewResolution = ResolutionSelector.Builder()
+                    .setResolutionStrategy(
+                        ResolutionStrategy(
+                            Size(640, 480),
+                            ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER,
+                        ),
+                    )
+                    .build()
+
+                val preview = Preview.Builder()
+                    .setResolutionSelector(previewResolution)
+                    .build()
+                    .also { it.surfaceProvider = previewView.surfaceProvider }
+
+                val analysisResolution = ResolutionSelector.Builder()
+                    .setResolutionStrategy(
+                        ResolutionStrategy(
+                            Size(320, 240),
+                            ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER,
+                        ),
+                    )
+                    .build()
+
+                val imageAnalysis = ImageAnalysis.Builder()
+                    .setResolutionSelector(analysisResolution)
+                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                    .build()
+
+                // Track frame arrival timestamps on a background thread without pixel or bitmap work.
+                imageAnalysis.setAnalyzer(executor) { imageProxy ->
+                    try {
+                        if (!disposed) {
+                            val now = SystemClock.elapsedRealtime()
+                            lastFrameAtMs.set(now)
+                            frameCount.incrementAndGet()
+                        }
+                    } finally {
+                        imageProxy.close()
                     }
                 }
-            } finally {
-                img.close()
-            }
-        }, handler)
+                localAnalysis = imageAnalysis
 
-        var openedDevice: CameraDevice? = null
-        var openedSession: CameraCaptureSession? = null
-
-        onRegisterResources(null, null, reader, thread)
-
-        runCatching {
-            cameraManager.openCamera(
-                cameraId,
-                object : CameraDevice.StateCallback() {
-                    override fun onOpened(device: CameraDevice) {
-                        openedDevice = device
-                        onRegisterResources(device, null, reader, thread)
-                        val previewSurface = Surface(st)
-                        val readerSurface = reader.surface
-
-                        runCatching {
-                            val requestBuilder = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
-                                addTarget(previewSurface)
-                                addTarget(readerSurface)
-                                set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
-                            }
-                            @Suppress("DEPRECATION")
-                            device.createCaptureSession(
-                                listOf(previewSurface, readerSurface),
-                                object : CameraCaptureSession.StateCallback() {
-                                    override fun onConfigured(session: CameraCaptureSession) {
-                                        openedSession = session
-                                        onRegisterResources(device, session, reader, thread)
-                                        runCatching {
-                                            session.setRepeatingRequest(requestBuilder.build(), null, handler)
-                                        }.onFailure {
-                                            hardwareError = true
-                                        }
-                                    }
-
-                                    override fun onConfigureFailed(session: CameraCaptureSession) {
-                                        hardwareError = true
-                                    }
-                                },
-                                handler,
-                            )
-                        }.onFailure {
-                            hardwareError = true
-                        }
+                runCatching {
+                    provider.unbindAll()
+                    val cam = try {
+                        hasImageAnalysisBound.set(true)
+                        provider.bindToLifecycle(lifecycleOwner, selector, preview, imageAnalysis)
+                    } catch (_: IllegalArgumentException) {
+                        hasImageAnalysisBound.set(false)
+                        runCatching { imageAnalysis.clearAnalyzer() }
+                        provider.bindToLifecycle(lifecycleOwner, selector, preview)
                     }
-
-                    override fun onDisconnected(device: CameraDevice) {
-                        runCatching { device.close() }
-                    }
-
-                    override fun onError(device: CameraDevice, error: Int) {
-                        runCatching { device.close() }
-                        hardwareError = true
-                    }
-                },
-                handler,
-            )
-        }.onFailure {
-            hardwareError = true
-        }
+                    localCamera = cam
+                    cam.cameraInfo.cameraState.observe(lifecycleOwner, cameraStateObserver)
+                }.onFailure {
+                    bindFailed.set(true)
+                }
+            },
+            ContextCompat.getMainExecutor(context),
+        )
 
         onDispose {
-            runCatching { openedSession?.close() }
-            runCatching { openedDevice?.close() }
-            runCatching { reader.close() }
-            runCatching { thread.quitSafely() }
-            onReleaseResources()
+            disposed = true
+            runCatching { previewView.previewStreamState.removeObserver(streamObserver) }
+            runCatching { localCamera?.cameraInfo?.cameraState?.removeObserver(cameraStateObserver) }
+            runCatching { localAnalysis?.clearAnalyzer() }
+            runCatching { localProvider?.unbindAll() }
+            runCatching { cameraProviderRef.get()?.unbindAll() }
+            runCatching { executor.shutdownNow() }
+            if (analysisExecutorRef.get() === executor) {
+                analysisExecutorRef.set(null)
+            }
+        }
+    }
+
+    // Coroutine countdown + stall safety net (4s initial frame timeout, 3s mid-stream stall timeout)
+    LaunchedEffect(lensFacing, attemptId) {
+        val stepStartMs = SystemClock.elapsedRealtime()
+        while (true) {
+            delay(100L)
+            if (hasFinishedStep.get()) break
+
+            val now = SystemClock.elapsedRealtime()
+            val elapsedMs = now - stepStartMs
+            val secLeft = (LIVE_PREVIEW_SECONDS - (elapsedMs / 1000L).toInt()).coerceIn(1, LIVE_PREVIEW_SECONDS)
+            if (secondsLeftState.intValue != secLeft) {
+                secondsLeftState.intValue = secLeft
+            }
+
+            if (bindFailed.get() || hardwareError.get() || backgroundInterruptedRef.get()) {
+                if (hasFinishedStep.compareAndSet(false, true)) {
+                    onStalled()
+                }
+                break
+            }
+
+            val frames = frameCount.get()
+            val lastFrame = lastFrameAtMs.get()
+            val streamReady = isStreaming.get()
+            val usingAnalysis = hasImageAnalysisBound.get()
+            val hasInitialSignal = if (usingAnalysis) frames > 0L else streamReady
+
+            if (!hasInitialSignal && elapsedMs >= STARTUP_FRAME_TIMEOUT_MS) {
+                if (hasFinishedStep.compareAndSet(false, true)) {
+                    onStalled()
+                }
+                break
+            }
+
+            if (usingAnalysis && frames > 0L && lastFrame > 0L && (now - lastFrame) >= STREAM_STALL_TIMEOUT_MS) {
+                if (hasFinishedStep.compareAndSet(false, true)) {
+                    onStalled()
+                }
+                break
+            }
+
+            if (elapsedMs >= LIVE_PREVIEW_SECONDS * 1000L && hasInitialSignal) {
+                if (hasFinishedStep.compareAndSet(false, true)) {
+                    onCompleted()
+                }
+                break
+            }
         }
     }
 
@@ -612,47 +787,87 @@ private fun CameraLiveStepCard(
                 )
             }
 
+            CameraLiveCountdownLabel(secondsLeftState = secondsLeftState)
+
+            CameraPreviewSurface(
+                previewView = previewView,
+                isFront = isFront,
+            )
+        }
+    }
+}
+
+@Composable
+private fun CameraLiveCountdownLabel(
+    secondsLeftState: State<Int>,
+) {
+    Text(
+        text = stringResource(R.string.camera_test_capturing_status, secondsLeftState.value),
+        style = MaterialTheme.typography.bodyMedium,
+        color = TealPrimary,
+        modifier = Modifier.testTag("camera_live_countdown_text"),
+    )
+}
+
+@Composable
+private fun CameraPreviewSurface(
+    previewView: PreviewView,
+    isFront: Boolean,
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .aspectRatio(3f / 4f)
+            .clip(RoundedCornerShape(16.dp)),
+    ) {
+        AndroidView(
+            factory = {
+                (previewView.parent as? ViewGroup)?.removeView(previewView)
+                previewView
+            },
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag(if (isFront) "front_camera_preview" else "rear_camera_preview"),
+        )
+    }
+}
+
+@Composable
+private fun SwitchingPartCard(
+    title: String,
+    isCameraIcon: Boolean,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = CardSurface),
+        border = BorderStroke(1.dp, BorderSlate),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(22.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = if (isCameraIcon) Icons.Rounded.CameraAlt else Icons.Rounded.FlashlightOn,
+                    contentDescription = null,
+                    tint = if (isCameraIcon) TealPrimary else GaugeAmber,
+                    modifier = Modifier.size(24.dp),
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = TextPrimary,
+                )
+            }
             Text(
-                text = stringResource(R.string.camera_test_capturing_status, secondsLeft),
+                text = stringResource(R.string.camera_test_preparing_next),
                 style = MaterialTheme.typography.bodyMedium,
                 color = TealPrimary,
             )
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(3f / 4f)
-                    .clip(RoundedCornerShape(16.dp)),
-            ) {
-                AndroidView(
-                    factory = { ctx ->
-                        TextureView(ctx).apply {
-                            surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                                override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
-                                    viewSize = Size(width, height)
-                                    configureCenterCropTransform(this@apply, width, height, isFront)
-                                    textureAvailable = surface
-                                }
-
-                                override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) {
-                                    viewSize = Size(width, height)
-                                    configureCenterCropTransform(this@apply, width, height, isFront)
-                                }
-
-                                override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
-                                    textureAvailable = null
-                                    return true
-                                }
-
-                                override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
-                            }
-                        }
-                    },
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .testTag(if (isFront) "front_camera_preview" else "rear_camera_preview"),
-                )
-            }
         }
     }
 }
@@ -725,17 +940,17 @@ private fun initialSubStep(
     capabilities: DeviceCameraCapabilities,
     hasCameraPermission: Boolean,
 ): CameraTorchSubStep = when {
-    hasCameraPermission && capabilities.rearCameraId != null -> CameraTorchSubStep.REAR_LIVE
-    hasCameraPermission && capabilities.frontCameraId != null -> CameraTorchSubStep.FRONT_LIVE
+    hasCameraPermission && capabilities.hasRearCamera -> CameraTorchSubStep.REAR_LIVE
+    hasCameraPermission && capabilities.hasFrontCamera -> CameraTorchSubStep.FRONT_LIVE
     capabilities.torchCameraId != null -> CameraTorchSubStep.TORCH_ON
     else -> CameraTorchSubStep.COMPLETE
 }
 
 private fun discoverCameraCapabilities(manager: CameraManager?): DeviceCameraCapabilities {
-    if (manager == null) return DeviceCameraCapabilities(null, null, null)
+    if (manager == null) return DeviceCameraCapabilities(false, false, null)
     val ids = runCatching { manager.cameraIdList.toList() }.getOrDefault(emptyList())
-    var rearId: String? = null
-    var frontId: String? = null
+    var hasRear = false
+    var hasFront = false
     var torchId: String? = null
 
     for (id in ids) {
@@ -743,60 +958,14 @@ private fun discoverCameraCapabilities(manager: CameraManager?): DeviceCameraCap
         val facing = chars.get(CameraCharacteristics.LENS_FACING)
         val hasFlash = chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
         if (facing == CameraCharacteristics.LENS_FACING_BACK) {
-            if (rearId == null) rearId = id
+            hasRear = true
             if (hasFlash && torchId == null) torchId = id
         } else if (facing == CameraCharacteristics.LENS_FACING_FRONT) {
-            if (frontId == null) frontId = id
+            hasFront = true
         }
         if (hasFlash && torchId == null) {
             torchId = id
         }
     }
-    return DeviceCameraCapabilities(rearId, frontId, torchId)
-}
-
-private fun choosePreviewSize(characteristics: CameraCharacteristics?): Size {
-    val map = characteristics?.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
-        ?: return Size(640, 480)
-    val sizes = map.getOutputSizes(SurfaceTexture::class.java) ?: return Size(640, 480)
-    return sizes
-        .filter { it.width in 320..1280 && it.height in 240..960 }
-        .maxByOrNull { it.width * it.height }
-        ?: sizes.firstOrNull()
-        ?: Size(640, 480)
-}
-
-private fun configureCenterCropTransform(
-    textureView: TextureView,
-    viewWidth: Int,
-    viewHeight: Int,
-    isFront: Boolean,
-) {
-    if (viewWidth <= 0 || viewHeight <= 0) return
-    val matrix = Matrix()
-    val cx = viewWidth / 2f
-    val cy = viewHeight / 2f
-    if (isFront) {
-        matrix.postScale(1f, 1f, cx, cy)
-    }
-    textureView.setTransform(matrix)
-}
-
-private fun isFrameNonBlack(image: android.media.Image): Boolean {
-    val yPlane = image.planes.firstOrNull() ?: return false
-    val buffer = yPlane.buffer ?: return false
-    val remaining = buffer.remaining()
-    if (remaining <= 0) return false
-
-    val step = maxOf(1, remaining / 64)
-    var minY = 255
-    var maxY = 0
-    var pos = 0
-    while (pos < remaining) {
-        val luma = buffer.get(pos).toInt() and 0xFF
-        if (luma < minY) minY = luma
-        if (luma > maxY) maxY = luma
-        pos += step
-    }
-    return maxY > 20 || (maxY - minY) > 5
+    return DeviceCameraCapabilities(hasRear, hasFront, torchId)
 }

@@ -1,7 +1,9 @@
 package com.example.ui.screens
 
 import android.content.Context
+import android.media.AudioAttributes
 import android.os.Build
+import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -40,11 +42,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
+import com.example.diagnostic.CountAnswerResolution
+import com.example.diagnostic.CountChallenge
+import com.example.diagnostic.TestPatternGenerator
+import com.example.model.ManualTestAttemptLog
 import com.example.model.ManualTestId
 import com.example.model.PartCheckStatus
 import com.example.ui.components.ManualTestFinishAction
@@ -53,6 +60,7 @@ import com.example.ui.components.ManualTestRunner
 import com.example.ui.components.SecondaryOutlineButton
 import com.example.ui.theme.BorderSlate
 import com.example.ui.theme.CardSurface
+import com.example.ui.theme.GaugeAmber
 import com.example.ui.theme.TealPrimary
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
@@ -62,11 +70,13 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlin.random.Random
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 @Composable
 fun VibrationTestScreen(
     onResult: (PartCheckStatus) -> Unit,
+    onAttemptRecorded: (ManualTestAttemptLog) -> Unit = {},
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -75,16 +85,17 @@ fun VibrationTestScreen(
     val vibrator = remember(context) { getDeviceVibrator(context) }
     val hasVibrator = remember(vibrator) { vibrator?.hasVibrator() == true }
 
-    var currentPhase by remember { mutableStateOf(ManualTestPhase.INTRO) }
-    var activeAttemptId by remember { mutableIntStateOf(0) }
-    var targetBuzzCount by remember(activeAttemptId) { mutableIntStateOf(Random.nextInt(2, 5)) }
-    var isBuzzing by remember(activeAttemptId) { mutableStateOf(false) }
+    val roundCounter = remember { AtomicInteger(0) }
+    var currentChallenge by remember { mutableStateOf<CountChallenge?>(null) }
+    var wrongAnswersInAttempt by remember { mutableIntStateOf(0) }
+    var showRetryNotice by remember { mutableStateOf(false) }
+    var isBuzzing by remember { mutableStateOf(false) }
+    var hasEmittedResult by remember { mutableStateOf(false) }
 
-    val buzzJobRef = remember { arrayOfNulls<Job>(1) }
+    val buzzJobRef = remember { AtomicReference<Job?>(null) }
 
     fun stopVibration() {
-        buzzJobRef[0]?.cancel()
-        buzzJobRef[0] = null
+        buzzJobRef.getAndSet(null)?.cancel()
         runCatching { vibrator?.cancel() }
         isBuzzing = false
     }
@@ -92,26 +103,43 @@ fun VibrationTestScreen(
     fun startBuzzSequence(count: Int) {
         stopVibration()
         if (!hasVibrator || vibrator == null) return
+        val pattern = TestPatternGenerator.generateVibrationWaveform(count)
         isBuzzing = true
-        buzzJobRef[0] = scope.launch {
-            try {
-                for (i in 0 until count) {
-                    runCatching {
-                        vibrator.vibrate(
-                            VibrationEffect.createOneShot(220L, VibrationEffect.DEFAULT_AMPLITUDE),
-                        )
+
+        buzzJobRef.set(
+            scope.launch {
+                try {
+                    val effect = if (vibrator.hasAmplitudeControl()) {
+                        VibrationEffect.createWaveform(pattern.timingsMs, pattern.amplitudes, -1)
+                    } else {
+                        VibrationEffect.createWaveform(pattern.timingsMs, -1)
                     }
-                    delay(500L)
+                    runCatching {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            val attrs = VibrationAttributes.Builder()
+                                .setUsage(VibrationAttributes.USAGE_ALARM)
+                                .build()
+                            vibrator.vibrate(effect, attrs)
+                        } else {
+                            @Suppress("DEPRECATION")
+                            val attrs = AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_ALARM)
+                                .build()
+                            @Suppress("DEPRECATION")
+                            vibrator.vibrate(effect, attrs)
+                        }
+                    }
+                    delay(pattern.totalDurationMs + 150L)
+                } catch (_: CancellationException) {
+                    // Cancelled cleanly when user answers, replays, or leaves
+                } finally {
+                    withContext(NonCancellable) {
+                        runCatching { vibrator.cancel() }
+                        isBuzzing = false
+                    }
                 }
-            } catch (_: CancellationException) {
-                // Cancelled cleanly
-            } finally {
-                withContext(NonCancellable) {
-                    runCatching { vibrator.cancel() }
-                    isBuzzing = false
-                }
-            }
-        }
+            },
+        )
     }
 
     DisposableEffect(lifecycleOwner) {
@@ -129,17 +157,23 @@ fun VibrationTestScreen(
 
     var skippedNoHardware by remember { mutableStateOf(false) }
 
+    val vibrationMismatchSummary = stringResource(R.string.vibration_test_mismatch_summary)
+    val vibrationNothingSummary = stringResource(R.string.vibration_test_nothing_summary)
+    val vibrationNoAnswerSummary = stringResource(R.string.vibration_test_no_answer_summary)
+
     ManualTestRunner(
         testId = ManualTestId.VIBRATION,
         immersiveWhenRunning = false,
+        timeoutSummary = vibrationNoAnswerSummary,
         onPhaseChanged = { phase ->
-            currentPhase = phase
             if (phase != ManualTestPhase.RUNNING) {
                 stopVibration()
             }
         },
         onFinished = { action ->
             stopVibration()
+            if (hasEmittedResult) return@ManualTestRunner
+            hasEmittedResult = true
             val status = if (skippedNoHardware) {
                 PartCheckStatus.NOT_CHECKED
             } else {
@@ -154,11 +188,16 @@ fun VibrationTestScreen(
         },
     ) { runState ->
         LaunchedEffect(runState.attemptId) {
-            activeAttemptId = runState.attemptId
-            val freshCount = Random.nextInt(2, 5)
-            targetBuzzCount = freshCount
+            val freshCount = TestPatternGenerator.pickCount(minInclusive = 2, maxInclusive = 4)
+            val newChallenge = CountChallenge(
+                roundId = roundCounter.incrementAndGet(),
+                targetCount = freshCount,
+            )
+            currentChallenge = newChallenge
+            wrongAnswersInAttempt = 0
+            showRetryNotice = false
             if (hasVibrator) {
-                startBuzzSequence(freshCount)
+                startBuzzSequence(newChallenge.targetCount)
             }
         }
 
@@ -183,8 +222,11 @@ fun VibrationTestScreen(
                     SecondaryOutlineButton(
                         text = stringResource(R.string.manual_test_skip_cta),
                         onClick = {
-                            skippedNoHardware = true
-                            onResult(PartCheckStatus.NOT_CHECKED)
+                            if (!hasEmittedResult) {
+                                hasEmittedResult = true
+                                skippedNoHardware = true
+                                onResult(PartCheckStatus.NOT_CHECKED)
+                            }
                         },
                         testTag = "vibration_no_hardware_skip",
                     )
@@ -228,8 +270,20 @@ fun VibrationTestScreen(
                             )
                         }
 
+                        if (showRetryNotice) {
+                            Text(
+                                text = stringResource(R.string.vibration_test_retry_mismatch),
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                color = GaugeAmber,
+                                modifier = Modifier.testTag("vibration_retry_notice"),
+                            )
+                        }
+
                         OutlinedButton(
-                            onClick = { startBuzzSequence(targetBuzzCount) },
+                            onClick = {
+                                val active = currentChallenge ?: return@OutlinedButton
+                                startBuzzSequence(active.targetCount)
+                            },
                             shape = RoundedCornerShape(percent = 50),
                             border = BorderStroke(1.dp, BorderSlate),
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary),
@@ -244,7 +298,7 @@ fun VibrationTestScreen(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = stringResource(R.string.vibration_test_buzz_again),
+                                text = stringResource(R.string.vibration_test_play_again),
                                 style = MaterialTheme.typography.labelLarge,
                             )
                         }
@@ -260,13 +314,70 @@ fun VibrationTestScreen(
                 NumberAnswerGrid(
                     numbers = listOf(1, 2, 3, 4, 5, 6),
                     onPickNumber = { chosen ->
-                        stopVibration()
-                        if (chosen == targetBuzzCount) {
-                            runState.onPass()
-                        } else {
-                            runState.onFail(null)
+                        val challengeSnapshot = currentChallenge ?: return@NumberAnswerGrid
+                        val resolution = TestPatternGenerator.evaluateAnswer(
+                            submittedRoundId = challengeSnapshot.roundId,
+                            activeRoundId = currentChallenge?.roundId ?: -1,
+                            chosenNumber = chosen,
+                            targetCount = challengeSnapshot.targetCount,
+                            wrongAnswersSoFar = wrongAnswersInAttempt,
+                        )
+                        if (resolution == CountAnswerResolution.IGNORE_STALE) return@NumberAnswerGrid
+
+                        onAttemptRecorded(
+                            ManualTestAttemptLog(
+                                testName = ManualTestId.VIBRATION.title,
+                                playedCount = challengeSnapshot.targetCount,
+                                chosenCount = chosen,
+                            ),
+                        )
+
+                        when (resolution) {
+                            CountAnswerResolution.PASS -> {
+                                stopVibration()
+                                runState.onPass()
+                            }
+                            CountAnswerResolution.RETRY_WITH_NEW_COUNT -> {
+                                wrongAnswersInAttempt += 1
+                                showRetryNotice = true
+                                val nextCount = TestPatternGenerator.pickCount(
+                                    minInclusive = 2,
+                                    maxInclusive = 4,
+                                    exclude = challengeSnapshot.targetCount,
+                                )
+                                val nextChallenge = CountChallenge(
+                                    roundId = roundCounter.incrementAndGet(),
+                                    targetCount = nextCount,
+                                )
+                                currentChallenge = nextChallenge
+                                startBuzzSequence(nextChallenge.targetCount)
+                            }
+                            CountAnswerResolution.FAIL -> {
+                                stopVibration()
+                                runState.onFail(vibrationMismatchSummary)
+                            }
+                            CountAnswerResolution.IGNORE_STALE -> Unit
                         }
                     },
+                )
+
+                SecondaryOutlineButton(
+                    text = stringResource(R.string.vibration_test_felt_nothing),
+                    onClick = {
+                        val challengeSnapshot = currentChallenge
+                        if (challengeSnapshot != null) {
+                            onAttemptRecorded(
+                                ManualTestAttemptLog(
+                                    testName = ManualTestId.VIBRATION.title,
+                                    playedCount = challengeSnapshot.targetCount,
+                                    chosenCount = null,
+                                ),
+                            )
+                        }
+                        stopVibration()
+                        runState.onFail(vibrationNothingSummary)
+                    },
+                    testTag = "vibration_felt_nothing_button",
                 )
             }
         }

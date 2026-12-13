@@ -453,5 +453,48 @@ class PhoneCheckRulesTest {
         assertEquals(PartCheckStatus.FAILED, rows.first { it.name == "Charging" }.status)
         assertEquals(PartCheckStatus.NOT_CHECKED, rows.first { it.name == "Vibration" }.status)
         assertEquals(PartCheckStatus.PASSED, rows.first { it.name == "Camera and torch" }.status)
+
+        val detailedRows = buildFullCheckPartRows(
+            RawCheckReadings(
+                route = CheckRoute.FULL,
+                partsReport = HardwarePartsReport(
+                    touchScreen = PartCheckStatus.FAILED,
+                    volumeUpButton = PartCheckStatus.FAILED,
+                    volumeDownButton = PartCheckStatus.PASSED,
+                    powerButton = PartCheckStatus.FAILED,
+                    charging = PartCheckStatus.PASSED,
+                ),
+                chargingSpeedLabel = "Slow",
+            ),
+        )
+        assertEquals(
+            "Part of the screen not responding",
+            detailedRows.first { it.name == "Screen" }.detail,
+        )
+        assertEquals(
+            "Volume up not responding, Power button not responding",
+            detailedRows.first { it.name == "Buttons" }.detail,
+        )
+        assertNull(detailedRows.first { it.name == "Charging" }.detail)
+
+        val fastChargeScore = ScoringCalculator.computeResult(
+            RawCheckReadings(
+                route = CheckRoute.FULL,
+                sdkInt = 36,
+                securityPatchIso = "2026-11-01",
+                partsReport = HardwarePartsReport(charging = PartCheckStatus.PASSED),
+                chargingSpeedLabel = "Fast",
+            ),
+        ).totalScore
+        val slowChargeScore = ScoringCalculator.computeResult(
+            RawCheckReadings(
+                route = CheckRoute.FULL,
+                sdkInt = 36,
+                securityPatchIso = "2026-11-01",
+                partsReport = HardwarePartsReport(charging = PartCheckStatus.PASSED),
+                chargingSpeedLabel = "Slow",
+            ),
+        ).totalScore
+        assertEquals(fastChargeScore, slowChargeScore)
     }
 }

@@ -33,7 +33,6 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -56,43 +55,30 @@ import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.roundToInt
 
-private data class DiagonalSegment(
-    val x1: Float,
-    val y1: Float,
-    val x2: Float,
-    val y2: Float,
-)
+private const val GRID_COLUMNS = 12
 
 private class TouchGridTracker(
     val cols: Int,
     val rows: Int,
     val widthPx: Float,
     val heightPx: Float,
-    val segments: List<DiagonalSegment>,
 ) {
     val totalBoxes: Int = cols * rows
-    val totalSegments: Int = segments.size
-    val totalTargets: Int = totalBoxes + totalSegments
-
     val touchedBoxes = BooleanArray(totalBoxes)
-    val touchedSegments = BooleanArray(totalSegments)
 
     var boxesDone: Int = 0
         private set
-    var segmentsDone: Int = 0
-        private set
 
-    val doneCount: Int
-        get() = boxesDone + segmentsDone
+    val missedCount: Int
+        get() = (totalBoxes - boxesDone).coerceAtLeast(0)
 
     val allComplete: Boolean
-        get() = boxesDone == totalBoxes && segmentsDone == totalSegments
+        get() = boxesDone == totalBoxes
 
     private val cellW: Float = widthPx / cols.toFloat()
     private val cellH: Float = heightPx / rows.toFloat()
 
-    fun markPoint(x: Float, y: Float, segmentHitRadiusPx: Float): Boolean {
-        var changed = false
+    fun markPoint(x: Float, y: Float): Boolean {
         val clampedX = x.coerceIn(0f, max(0f, widthPx - 0.5f))
         val clampedY = y.coerceIn(0f, max(0f, heightPx - 0.5f))
 
@@ -102,21 +88,9 @@ private class TouchGridTracker(
         if (!touchedBoxes[boxIdx]) {
             touchedBoxes[boxIdx] = true
             boxesDone += 1
-            changed = true
+            return true
         }
-
-        val radiusSq = segmentHitRadiusPx * segmentHitRadiusPx
-        for (i in segments.indices) {
-            if (!touchedSegments[i]) {
-                val seg = segments[i]
-                if (distanceSquaredToSegment(clampedX, clampedY, seg.x1, seg.y1, seg.x2, seg.y2) <= radiusSq) {
-                    touchedSegments[i] = true
-                    segmentsDone += 1
-                    changed = true
-                }
-            }
-        }
-        return changed
+        return false
     }
 
     fun markStroke(
@@ -124,18 +98,17 @@ private class TouchGridTracker(
         y0: Float,
         x1: Float,
         y1: Float,
-        segmentHitRadiusPx: Float,
     ): Boolean {
         val dx = x1 - x0
         val dy = y1 - y0
         val dist = kotlin.math.hypot(dx, dy)
-        val step = (minOf(cellW, cellH) * 0.25f).coerceAtLeast(6f)
+        val step = (minOf(cellW, cellH) * 0.25f).coerceAtLeast(4f)
         val steps = max(1, ceil((dist / step).toDouble()).toInt())
 
         var changed = false
         for (s in 0..steps) {
             val t = s.toFloat() / steps.toFloat()
-            if (markPoint(x0 + dx * t, y0 + dy * t, segmentHitRadiusPx)) {
+            if (markPoint(x0 + dx * t, y0 + dy * t)) {
                 changed = true
             }
         }
@@ -147,10 +120,18 @@ private class TouchGridTracker(
 fun ScreenTouchTestScreen(
     onResult: (PartCheckStatus) -> Unit,
 ) {
+    var missedCount by remember { mutableIntStateOf(0) }
+    val timeoutSummary = if (missedCount == 1) {
+        "1 part of your screen did not respond."
+    } else {
+        "$missedCount parts of your screen did not respond."
+    }
+
     ManualTestRunner(
         testId = ManualTestId.SCREEN,
         immersiveWhenRunning = true,
         immersiveOverlayOnTimeout = true,
+        timeoutSummary = timeoutSummary,
         onFinished = { action ->
             val status = when (action) {
                 ManualTestFinishAction.PASSED -> PartCheckStatus.PASSED
@@ -161,24 +142,25 @@ fun ScreenTouchTestScreen(
             onResult(status)
         },
     ) { runState ->
-        ScreenTouchTestBoard(runState = runState)
+        ScreenTouchTestBoard(
+            runState = runState,
+            onMissedCountChanged = { missedCount = it },
+        )
     }
 }
 
 @Composable
 private fun ScreenTouchTestBoard(
     runState: ManualTestRunState,
+    onMissedCountChanged: (Int) -> Unit,
 ) {
     val density = LocalDensity.current
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
     var revision by remember(runState.attemptId) { mutableIntStateOf(0) }
 
-    val segmentHitRadiusPx = with(density) { 22.dp.toPx() }
-    val boxInsetPx = with(density) { 2.5.dp.toPx() }
-    val boxCornerPx = with(density) { 7.dp.toPx() }
-    val outlineStrokePx = with(density) { 1.3.dp.toPx() }
-    val redStrokePx = with(density) { 2.4.dp.toPx() }
-    val segmentStrokePx = with(density) { 7.dp.toPx() }
+    val boxInsetPx = with(density) { 1.5.dp.toPx() }
+    val boxCornerPx = with(density) { 4.dp.toPx() }
+    val outlineStrokePx = with(density) { 1.5.dp.toPx() }
 
     val tracker = remember(runState.attemptId, canvasSize) {
         if (canvasSize.width <= 0 || canvasSize.height <= 0) {
@@ -186,29 +168,21 @@ private fun ScreenTouchTestBoard(
         } else {
             val w = canvasSize.width.toFloat()
             val h = canvasSize.height.toFloat()
-            val widthDp = w / density.density
-            val cols = ((widthDp / 60f).roundToInt()).coerceIn(6, 10)
-            val approxCellPx = w / cols.toFloat()
-            val rows = (h / approxCellPx).roundToInt().coerceIn(10, 18)
+            val boxSizePx = w / GRID_COLUMNS.toFloat()
+            val rows = max(1, (h / boxSizePx).roundToInt())
 
-            val segmentsPerDiagonal = 24
-            val segments = buildList(segmentsPerDiagonal * 2) {
-                for (i in 0 until segmentsPerDiagonal) {
-                    val t0 = i.toFloat() / segmentsPerDiagonal.toFloat()
-                    val t1 = (i + 1).toFloat() / segmentsPerDiagonal.toFloat()
-                    // Top-left to bottom-right
-                    add(DiagonalSegment(w * t0, h * t0, w * t1, h * t1))
-                    // Top-right to bottom-left
-                    add(DiagonalSegment(w * (1f - t0), h * t0, w * (1f - t1), h * t1))
-                }
-            }
             TouchGridTracker(
-                cols = cols,
+                cols = GRID_COLUMNS,
                 rows = rows,
                 widthPx = w,
                 heightPx = h,
-                segments = segments,
             )
+        }
+    }
+
+    LaunchedEffect(tracker, revision) {
+        if (tracker != null) {
+            onMissedCountChanged(tracker.missedCount)
         }
     }
 
@@ -218,7 +192,7 @@ private fun ScreenTouchTestBoard(
         }
     }
 
-    val isTimedOut = runState.phase == ManualTestPhase.TIMED_OUT
+    val isEndedWithoutPass = runState.phase == ManualTestPhase.ENDED_WITHOUT_PASS
     val gestureExclusionModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
         Modifier.systemGestureExclusion()
     } else {
@@ -242,11 +216,11 @@ private fun ScreenTouchTestBoard(
                                 val prev = change.previousPosition
                                 val curr = change.position
                                 if (change.previousPressed) {
-                                    if (tracker.markStroke(prev.x, prev.y, curr.x, curr.y, segmentHitRadiusPx)) {
+                                    if (tracker.markStroke(prev.x, prev.y, curr.x, curr.y)) {
                                         changed = true
                                     }
                                 } else {
-                                    if (tracker.markPoint(curr.x, curr.y, segmentHitRadiusPx)) {
+                                    if (tracker.markPoint(curr.x, curr.y)) {
                                         changed = true
                                     }
                                 }
@@ -257,7 +231,6 @@ private fun ScreenTouchTestBoard(
                                         change.previousPosition.y,
                                         change.position.x,
                                         change.position.y,
-                                        segmentHitRadiusPx,
                                     )
                                 ) {
                                     changed = true
@@ -266,6 +239,7 @@ private fun ScreenTouchTestBoard(
                         }
                         if (changed) {
                             revision += 1
+                            onMissedCountChanged(tracker.missedCount)
                             if (tracker.allComplete) {
                                 runState.onPass()
                             }
@@ -319,7 +293,7 @@ private fun ScreenTouchTestBoard(
                                 )
                             }
 
-                            isTimedOut -> {
+                            isEndedWithoutPass -> {
                                 drawRoundRect(
                                     color = deadRedFill,
                                     topLeft = topLeft,
@@ -331,7 +305,7 @@ private fun ScreenTouchTestBoard(
                                     topLeft = topLeft,
                                     size = rectSize,
                                     cornerRadius = corner,
-                                    style = Stroke(width = redStrokePx),
+                                    style = Stroke(width = outlineStrokePx),
                                 )
                             }
 
@@ -353,38 +327,11 @@ private fun ScreenTouchTestBoard(
                         }
                     }
                 }
-
-                // Two X diagonal lines made of small segments
-                val segColorUntouched = Color(0xFF334155)
-                for (i in tracker.segments.indices) {
-                    val seg = tracker.segments[i]
-                    val touched = tracker.touchedSegments[i]
-                    val color = when {
-                        touched -> PassGreen
-                        isTimedOut -> deadRed
-                        else -> segColorUntouched
-                    }
-                    // Subtle white halo under each segment so X stands out cleanly over boxes
-                    drawLine(
-                        color = Color.White.copy(alpha = 0.85f),
-                        start = Offset(seg.x1, seg.y1),
-                        end = Offset(seg.x2, seg.y2),
-                        strokeWidth = segmentStrokePx + 3f,
-                        cap = StrokeCap.Round,
-                    )
-                    drawLine(
-                        color = color,
-                        start = Offset(seg.x1, seg.y1),
-                        end = Offset(seg.x2, seg.y2),
-                        strokeWidth = segmentStrokePx,
-                        cap = StrokeCap.Round,
-                    )
-                }
             }
         }
 
-        // Top thin countdown bar + centered prompt & count (passes touches straight through)
-        if (!isTimedOut) {
+        // Top thin countdown bar + centered prompt & box count (non-clickable so touches pass through)
+        if (!isEndedWithoutPass) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -415,7 +362,7 @@ private fun ScreenTouchTestBoard(
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(percent = 50))
-                        .background(Color.White.copy(alpha = 0.90f))
+                        .background(Color.White.copy(alpha = 0.86f))
                         .border(1.dp, Color(0xFFCBD5E1), RoundedCornerShape(percent = 50))
                         .padding(horizontal = 14.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -433,8 +380,8 @@ private fun ScreenTouchTestBoard(
                     Text(
                         text = stringResource(
                             R.string.screen_test_count_label,
-                            tracker?.doneCount ?: 0,
-                            tracker?.totalTargets ?: 0,
+                            tracker?.boxesDone ?: 0,
+                            tracker?.totalBoxes ?: 0,
                         ),
                         style = MaterialTheme.typography.bodyMedium.copy(
                             fontSize = 14.sp,
@@ -447,34 +394,4 @@ private fun ScreenTouchTestBoard(
             }
         }
     }
-}
-
-private fun distanceSquaredToSegment(
-    px: Float,
-    py: Float,
-    ax: Float,
-    ay: Float,
-    bx: Float,
-    by: Float,
-): Float {
-    val vx = bx - ax
-    val vy = by - ay
-    val wx = px - ax
-    val wy = py - ay
-    val c1 = vx * wx + vy * wy
-    if (c1 <= 0f) {
-        return wx * wx + wy * wy
-    }
-    val c2 = vx * vx + vy * vy
-    if (c2 <= c1) {
-        val dx = px - bx
-        val dy = py - by
-        return dx * dx + dy * dy
-    }
-    val t = c1 / c2
-    val projX = ax + t * vx
-    val projY = ay + t * vy
-    val dx = px - projX
-    val dy = py - projY
-    return dx * dx + dy * dy
 }

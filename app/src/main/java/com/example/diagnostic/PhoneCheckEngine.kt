@@ -13,6 +13,8 @@ import android.view.Choreographer
 import com.example.model.CheckRoute
 import com.example.model.CheckStage
 import com.example.model.HardwarePartsReport
+import com.example.model.ManualTestAttemptLog
+import com.example.model.PartCheckStatus
 import com.example.model.PermissionGrants
 import com.example.model.PhoneCheckResult
 import com.example.model.QuestionAnswers
@@ -77,6 +79,12 @@ class PhoneCheckEngine(
         permissionGrants: PermissionGrants,
         questionAnswers: QuestionAnswers?,
         partsReport: HardwarePartsReport = HardwarePartsReport(),
+        rearCameraStatus: PartCheckStatus = PartCheckStatus.NOT_CHECKED,
+        frontCameraStatus: PartCheckStatus = PartCheckStatus.NOT_CHECKED,
+        chargerTypeLabel: String? = null,
+        chargingSpeedLabel: String? = null,
+        loosePortDetected: Boolean = false,
+        manualAttemptLogs: List<ManualTestAttemptLog> = emptyList(),
         onStageUpdate: (CheckProgressUpdate) -> Unit,
     ): PhoneCheckResult = withContext(Dispatchers.Default) {
         cleanupStaleTempFiles()
@@ -165,6 +173,12 @@ class PhoneCheckEngine(
                 permissionGrants = permissionGrants,
                 questionAnswers = questionAnswers,
                 partsReport = partsReport,
+                rearCameraStatus = rearCameraStatus,
+                frontCameraStatus = frontCameraStatus,
+                chargerTypeLabel = chargerTypeLabel,
+                chargingSpeedLabel = chargingSpeedLabel,
+                loosePortDetected = loosePortDetected,
+                manualAttemptLogs = manualAttemptLogs,
             )
 
             ScoringCalculator.computeResult(readings)

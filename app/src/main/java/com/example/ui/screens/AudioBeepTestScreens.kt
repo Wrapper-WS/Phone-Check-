@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -52,6 +51,10 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
+import com.example.diagnostic.CountAnswerResolution
+import com.example.diagnostic.CountChallenge
+import com.example.diagnostic.TestPatternGenerator
+import com.example.model.ManualTestAttemptLog
 import com.example.model.ManualTestId
 import com.example.model.PartCheckStatus
 import com.example.ui.components.ManualTestFinishAction
@@ -61,6 +64,7 @@ import com.example.ui.components.ManualTestRunner
 import com.example.ui.components.SecondaryOutlineButton
 import com.example.ui.theme.BorderSlate
 import com.example.ui.theme.CardSurface
+import com.example.ui.theme.GaugeAmber
 import com.example.ui.theme.SpaceGroteskFontFamily
 import com.example.ui.theme.TealPrimary
 import com.example.ui.theme.TextMuted
@@ -69,41 +73,42 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlin.math.PI
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.roundToInt
-import kotlin.math.sin
-import kotlin.random.Random
 
 @Composable
 fun SpeakerTestScreen(
     onResult: (PartCheckStatus) -> Unit,
+    onAttemptRecorded: (ManualTestAttemptLog) -> Unit = {},
 ) {
     AudioBeepTestScreen(
         testId = ManualTestId.SPEAKER,
         useEarpieceRoute = false,
         onResult = onResult,
+        onAttemptRecorded = onAttemptRecorded,
     )
 }
 
 @Composable
 fun EarpieceTestScreen(
     onResult: (PartCheckStatus) -> Unit,
+    onAttemptRecorded: (ManualTestAttemptLog) -> Unit = {},
 ) {
     AudioBeepTestScreen(
         testId = ManualTestId.EARPIECE,
         useEarpieceRoute = true,
         onResult = onResult,
+        onAttemptRecorded = onAttemptRecorded,
     )
 }
 
-private class SavedAudioState(
-    val streamType: Int,
-    val originalVolume: Int,
+private data class SavedAudioState(
+    val originalMusicVolume: Int,
+    val originalVoiceCallVolume: Int,
     val originalMode: Int,
     val originalSpeakerphone: Boolean,
 )
@@ -113,67 +118,79 @@ private fun AudioBeepTestScreen(
     testId: ManualTestId,
     useEarpieceRoute: Boolean,
     onResult: (PartCheckStatus) -> Unit,
+    onAttemptRecorded: (ManualTestAttemptLog) -> Unit,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
 
-    var currentPhase by remember { mutableStateOf(ManualTestPhase.INTRO) }
-    var activeAttemptId by remember { mutableIntStateOf(0) }
-    var targetBeepCount by remember(activeAttemptId) { mutableIntStateOf(Random.nextInt(2, 6)) }
-    var isPlaying by remember(activeAttemptId) { mutableStateOf(false) }
+    val roundCounter = remember { AtomicInteger(0) }
+    var currentChallenge by remember { mutableStateOf<CountChallenge?>(null) }
+    var wrongAnswersInAttempt by remember { mutableIntStateOf(0) }
+    var showRetryNotice by remember { mutableStateOf(false) }
+    var isPlaying by remember { mutableStateOf(false) }
+    var hasEmittedResult by remember { mutableStateOf(false) }
 
-    val playbackJobRef = remember { arrayOfNulls<Job>(1) }
-    val activeTrackRef = remember { arrayOfNulls<AudioTrack>(1) }
-    val savedAudioRef = remember { arrayOfNulls<SavedAudioState>(1) }
+    val playbackJobRef = remember { AtomicReference<Job?>(null) }
+    val activeTrackRef = remember { AtomicReference<AudioTrack?>(null) }
+    val savedAudioRef = remember { AtomicReference<SavedAudioState?>(null) }
+
+    fun stopPlaybackOnly() {
+        playbackJobRef.getAndSet(null)?.cancel()
+        val track = activeTrackRef.getAndSet(null)
+        if (track != null) {
+            runCatching {
+                track.stop()
+                track.release()
+            }
+        }
+        isPlaying = false
+    }
 
     fun stopAndRestoreAudio() {
-        playbackJobRef[0]?.cancel()
-        playbackJobRef[0] = null
-        runCatching {
-            activeTrackRef[0]?.stop()
-            activeTrackRef[0]?.release()
-        }
-        activeTrackRef[0] = null
-        isPlaying = false
-
-        val saved = savedAudioRef[0]
+        stopPlaybackOnly()
+        val saved = savedAudioRef.getAndSet(null)
         if (saved != null) {
-            savedAudioRef[0] = null
-            restoreAudioRoutingAndVolume(context, saved, useEarpieceRoute)
+            restoreAudioRoutingAndVolume(context, saved)
         }
     }
 
     fun startBeepPlayback(beepCount: Int) {
-        stopAndRestoreAudio()
-        val saved = prepareAudioRoutingAndVolume(context, useEarpieceRoute)
-        savedAudioRef[0] = saved
+        stopPlaybackOnly()
+        // Save the user's original volumes & mode once before altering them; never overwrite saved snapshot.
+        if (savedAudioRef.get() == null) {
+            savedAudioRef.set(captureAudioState(context))
+        }
+        applyTestAudioRoutingAndVolume(context, useEarpieceRoute)
         isPlaying = true
 
-        playbackJobRef[0] = scope.launch {
-            try {
-                playGeneratedBeeps(
-                    beepCount = beepCount,
-                    useEarpieceRoute = useEarpieceRoute,
-                    onTrackCreated = { activeTrackRef[0] = it },
-                )
-            } catch (_: CancellationException) {
-                // Expected on exit or replay
-            } finally {
-                withContext(NonCancellable) {
-                    runCatching {
-                        activeTrackRef[0]?.stop()
-                        activeTrackRef[0]?.release()
+        playbackJobRef.set(
+            scope.launch {
+                try {
+                    playGeneratedBeeps(
+                        beepCount = beepCount,
+                        useEarpieceRoute = useEarpieceRoute,
+                        onTrackCreated = { activeTrackRef.set(it) },
+                    )
+                } catch (_: CancellationException) {
+                    // Cancelled cleanly when user answers, replays, or leaves
+                } finally {
+                    withContext(NonCancellable) {
+                        val track = activeTrackRef.getAndSet(null)
+                        if (track != null) {
+                            runCatching {
+                                track.stop()
+                                track.release()
+                            }
+                        }
+                        isPlaying = false
                     }
-                    activeTrackRef[0] = null
-                    isPlaying = false
                 }
-            }
-        }
+            },
+        )
     }
 
-    // Stop playback and restore user's audio settings on ON_STOP or dispose
-    DisposableEffect(lifecycleOwner, currentPhase) {
+    DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) {
                 stopAndRestoreAudio()
@@ -182,29 +199,39 @@ private fun AudioBeepTestScreen(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            if (currentPhase != ManualTestPhase.RUNNING) {
-                stopAndRestoreAudio()
-            }
+            stopAndRestoreAudio()
         }
     }
 
-    DisposableEffect(Unit) {
-        onDispose {
-            stopAndRestoreAudio()
-        }
+    val noAnswerSummary = if (useEarpieceRoute) {
+        stringResource(R.string.earpiece_test_no_answer_summary)
+    } else {
+        stringResource(R.string.speaker_test_no_answer_summary)
+    }
+    val mismatchSummary = if (useEarpieceRoute) {
+        stringResource(R.string.earpiece_test_mismatch_summary)
+    } else {
+        stringResource(R.string.speaker_test_mismatch_summary)
+    }
+    val heardNothingSummary = if (useEarpieceRoute) {
+        stringResource(R.string.earpiece_test_nothing_summary)
+    } else {
+        stringResource(R.string.speaker_test_nothing_summary)
     }
 
     ManualTestRunner(
         testId = testId,
         immersiveWhenRunning = false,
+        timeoutSummary = noAnswerSummary,
         onPhaseChanged = { phase ->
-            currentPhase = phase
             if (phase != ManualTestPhase.RUNNING) {
                 stopAndRestoreAudio()
             }
         },
         onFinished = { action ->
             stopAndRestoreAudio()
+            if (hasEmittedResult) return@ManualTestRunner
+            hasEmittedResult = true
             val status = when (action) {
                 ManualTestFinishAction.PASSED -> PartCheckStatus.PASSED
                 ManualTestFinishAction.FAILED,
@@ -215,10 +242,15 @@ private fun AudioBeepTestScreen(
         },
     ) { runState: ManualTestRunState ->
         LaunchedEffect(runState.attemptId) {
-            activeAttemptId = runState.attemptId
-            val freshCount = Random.nextInt(2, 6)
-            targetBeepCount = freshCount
-            startBeepPlayback(freshCount)
+            val freshCount = TestPatternGenerator.pickCount(minInclusive = 2, maxInclusive = 5)
+            val newChallenge = CountChallenge(
+                roundId = roundCounter.incrementAndGet(),
+                targetCount = freshCount,
+            )
+            currentChallenge = newChallenge
+            wrongAnswersInAttempt = 0
+            showRetryNotice = false
+            startBeepPlayback(newChallenge.targetCount)
         }
 
         Column(
@@ -258,6 +290,15 @@ private fun AudioBeepTestScreen(
                         )
                     }
 
+                    if (showRetryNotice) {
+                        Text(
+                            text = stringResource(R.string.audio_test_retry_mismatch),
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                            color = GaugeAmber,
+                            modifier = Modifier.testTag("audio_retry_notice"),
+                        )
+                    }
+
                     if (useEarpieceRoute) {
                         Text(
                             text = stringResource(R.string.earpiece_test_note),
@@ -267,7 +308,10 @@ private fun AudioBeepTestScreen(
                     }
 
                     OutlinedButton(
-                        onClick = { startBeepPlayback(targetBeepCount) },
+                        onClick = {
+                            val active = currentChallenge ?: return@OutlinedButton
+                            startBeepPlayback(active.targetCount)
+                        },
                         shape = RoundedCornerShape(percent = 50),
                         border = BorderStroke(1.dp, BorderSlate),
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary),
@@ -298,25 +342,73 @@ private fun AudioBeepTestScreen(
             NumberAnswerGrid(
                 numbers = listOf(1, 2, 3, 4, 5, 6),
                 onPickNumber = { chosen ->
-                    stopAndRestoreAudio()
-                    if (chosen == targetBeepCount) {
-                        runState.onPass()
-                    } else {
-                        runState.onFail(null)
+                    val challengeSnapshot = currentChallenge ?: return@NumberAnswerGrid
+                    val resolution = TestPatternGenerator.evaluateAnswer(
+                        submittedRoundId = challengeSnapshot.roundId,
+                        activeRoundId = currentChallenge?.roundId ?: -1,
+                        chosenNumber = chosen,
+                        targetCount = challengeSnapshot.targetCount,
+                        wrongAnswersSoFar = wrongAnswersInAttempt,
+                    )
+                    if (resolution == CountAnswerResolution.IGNORE_STALE) return@NumberAnswerGrid
+
+                    onAttemptRecorded(
+                        ManualTestAttemptLog(
+                            testName = testId.title,
+                            playedCount = challengeSnapshot.targetCount,
+                            chosenCount = chosen,
+                        ),
+                    )
+
+                    when (resolution) {
+                        CountAnswerResolution.PASS -> {
+                            stopAndRestoreAudio()
+                            runState.onPass()
+                        }
+                        CountAnswerResolution.RETRY_WITH_NEW_COUNT -> {
+                            wrongAnswersInAttempt += 1
+                            showRetryNotice = true
+                            val nextCount = TestPatternGenerator.pickCount(
+                                minInclusive = 2,
+                                maxInclusive = 5,
+                                exclude = challengeSnapshot.targetCount,
+                            )
+                            val nextChallenge = CountChallenge(
+                                roundId = roundCounter.incrementAndGet(),
+                                targetCount = nextCount,
+                            )
+                            currentChallenge = nextChallenge
+                            startBeepPlayback(nextChallenge.targetCount)
+                        }
+                        CountAnswerResolution.FAIL -> {
+                            stopAndRestoreAudio()
+                            runState.onFail(mismatchSummary)
+                        }
+                        CountAnswerResolution.IGNORE_STALE -> Unit
                     }
                 },
             )
 
-            if (useEarpieceRoute) {
-                SecondaryOutlineButton(
-                    text = stringResource(R.string.earpiece_test_heard_nothing),
-                    onClick = {
-                        stopAndRestoreAudio()
-                        runState.onFail(null)
-                    },
-                    testTag = "earpiece_heard_nothing_button",
-                )
-            }
+            SecondaryOutlineButton(
+                text = stringResource(
+                    if (useEarpieceRoute) R.string.earpiece_test_heard_nothing else R.string.speaker_test_heard_nothing,
+                ),
+                onClick = {
+                    val challengeSnapshot = currentChallenge
+                    if (challengeSnapshot != null) {
+                        onAttemptRecorded(
+                            ManualTestAttemptLog(
+                                testName = testId.title,
+                                playedCount = challengeSnapshot.targetCount,
+                                chosenCount = null,
+                            ),
+                        )
+                    }
+                    stopAndRestoreAudio()
+                    runState.onFail(heardNothingSummary)
+                },
+                testTag = if (useEarpieceRoute) "earpiece_heard_nothing_button" else "speaker_heard_nothing_button",
+            )
         }
     }
 }
@@ -368,17 +460,26 @@ fun NumberAnswerGrid(
     }
 }
 
-private fun prepareAudioRoutingAndVolume(
+private fun captureAudioState(context: Context): SavedAudioState? {
+    val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return null
+    val musicVol = runCatching { audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) }.getOrDefault(-1)
+    val voiceVol = runCatching { audioManager.getStreamVolume(AudioManager.STREAM_VOICE_CALL) }.getOrDefault(-1)
+    val mode = runCatching { audioManager.mode }.getOrDefault(AudioManager.MODE_NORMAL)
+    @Suppress("DEPRECATION")
+    val speaker = runCatching { audioManager.isSpeakerphoneOn }.getOrDefault(false)
+    return SavedAudioState(
+        originalMusicVolume = musicVol,
+        originalVoiceCallVolume = voiceVol,
+        originalMode = mode,
+        originalSpeakerphone = speaker,
+    )
+}
+
+private fun applyTestAudioRoutingAndVolume(
     context: Context,
     useEarpieceRoute: Boolean,
-): SavedAudioState? {
-    val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return null
-    val streamType = if (useEarpieceRoute) AudioManager.STREAM_VOICE_CALL else AudioManager.STREAM_MUSIC
-    val originalVolume = runCatching { audioManager.getStreamVolume(streamType) }.getOrDefault(-1)
-    val originalMode = runCatching { audioManager.mode }.getOrDefault(AudioManager.MODE_NORMAL)
-    @Suppress("DEPRECATION")
-    val originalSpeaker = runCatching { audioManager.isSpeakerphoneOn }.getOrDefault(false)
-
+) {
+    val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
     runCatching {
         if (useEarpieceRoute) {
             audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
@@ -393,45 +494,41 @@ private fun prepareAudioRoutingAndVolume(
                 }
             }
             if (!audioManager.isVolumeFixed) {
-                val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL)
-                val targetVol = (maxVol * 0.75f).roundToInt().coerceIn(1, maxVol)
-                audioManager.setStreamVolume(AudioManager.STREAM_VOICE_CALL, targetVol, 0)
+                val maxVoiceVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL)
+                if (maxVoiceVol > 0) {
+                    audioManager.setStreamVolume(AudioManager.STREAM_VOICE_CALL, maxVoiceVol, 0)
+                }
             }
         } else {
             if (!audioManager.isVolumeFixed) {
-                val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-                val targetVol = (maxVol * 0.70f).roundToInt().coerceIn(1, maxVol)
-                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetVol, 0)
+                val maxMusicVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                val targetMusicVol = (maxMusicVol * 0.70f).roundToInt().coerceIn(1, maxMusicVol)
+                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetMusicVol, 0)
             }
         }
     }
-
-    return SavedAudioState(
-        streamType = streamType,
-        originalVolume = originalVolume,
-        originalMode = originalMode,
-        originalSpeakerphone = originalSpeaker,
-    )
 }
 
 private fun restoreAudioRoutingAndVolume(
     context: Context,
     saved: SavedAudioState,
-    useEarpieceRoute: Boolean,
 ) {
     val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
     runCatching {
-        if (saved.originalVolume >= 0 && !audioManager.isVolumeFixed) {
-            audioManager.setStreamVolume(saved.streamType, saved.originalVolume, 0)
-        }
-        if (useEarpieceRoute) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                audioManager.clearCommunicationDevice()
+        if (!audioManager.isVolumeFixed) {
+            if (saved.originalMusicVolume >= 0) {
+                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, saved.originalMusicVolume, 0)
             }
-            @Suppress("DEPRECATION")
-            audioManager.isSpeakerphoneOn = saved.originalSpeakerphone
-            audioManager.mode = saved.originalMode
+            if (saved.originalVoiceCallVolume >= 0) {
+                audioManager.setStreamVolume(AudioManager.STREAM_VOICE_CALL, saved.originalVoiceCallVolume, 0)
+            }
         }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            audioManager.clearCommunicationDevice()
+        }
+        @Suppress("DEPRECATION")
+        audioManager.isSpeakerphoneOn = saved.originalSpeakerphone
+        audioManager.mode = saved.originalMode
     }
 }
 
@@ -440,41 +537,8 @@ private suspend fun playGeneratedBeeps(
     useEarpieceRoute: Boolean,
     onTrackCreated: (AudioTrack?) -> Unit,
 ) = withContext(Dispatchers.Default) {
-    val sampleRate = 22050
-    val beepDurationMs = 400
-    val silenceDurationMs = 260
-    val basePitches = if (useEarpieceRoute) {
-        listOf(480.0, 560.0, 650.0, 740.0, 830.0)
-    } else {
-        listOf(520.0, 640.0, 760.0, 880.0, 1020.0)
-    }
-
-    val beepSamples = (sampleRate * beepDurationMs) / 1000
-    val silenceSamples = (sampleRate * silenceDurationMs) / 1000
-    val totalSamples = beepCount * beepSamples + (beepCount - 1).coerceAtLeast(0) * silenceSamples
-    val pcm = ShortArray(totalSamples)
-
-    val fadeSamples = (sampleRate * 18) / 1000
-    val amplitude = 0.58 * Short.MAX_VALUE
-    var offset = 0
-
-    for (b in 0 until beepCount) {
-        currentCoroutineContext().ensureActive()
-        val freq = basePitches[b % basePitches.size]
-        for (i in 0 until beepSamples) {
-            val env = when {
-                i < fadeSamples -> i.toDouble() / fadeSamples
-                i > beepSamples - fadeSamples -> (beepSamples - i).toDouble() / fadeSamples
-                else -> 1.0
-            }.coerceIn(0.0, 1.0)
-            val sample = sin(2.0 * PI * freq * i / sampleRate) * amplitude * env
-            pcm[offset + i] = sample.roundToInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
-        }
-        offset += beepSamples
-        if (b < beepCount - 1) {
-            offset += silenceSamples
-        }
-    }
+    val generated = TestPatternGenerator.generateBeepPcm(beepCount)
+    val pcm = generated.pcmSamples
 
     val attributes = if (useEarpieceRoute) {
         AudioAttributes.Builder()
@@ -489,7 +553,7 @@ private suspend fun playGeneratedBeeps(
     }
 
     val format = AudioFormat.Builder()
-        .setSampleRate(sampleRate)
+        .setSampleRate(generated.sampleRateHz)
         .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
         .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
         .build()
@@ -505,8 +569,7 @@ private suspend fun playGeneratedBeeps(
     try {
         track.write(pcm, 0, pcm.size)
         track.play()
-        val totalPlayMs = (beepCount * beepDurationMs) + ((beepCount - 1).coerceAtLeast(0) * silenceDurationMs) + 120L
-        delay(totalPlayMs)
+        delay(generated.totalDurationMs + 100L)
     } finally {
         withContext(NonCancellable) {
             runCatching {
